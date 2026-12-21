@@ -1,0 +1,9 @@
+[files]
+extend-exclude = [
+    "results/*.json",
+    "lake-manifest.json",
+]
+
+[default.extend-words]
+# SQLite bytecode and SQL identifier fragments
+notnull = "notnull"

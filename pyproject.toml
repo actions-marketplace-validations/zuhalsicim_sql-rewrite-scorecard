@@ -1,10 +1,79 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sql-rewrite-scorecard"
+version = "1.2.0"
+description = "Lean 4.36.0 three-valued logic SQL rewrite verification suite, zero-dependency schema gate, and empirical SQLite3/DuckDB/sqlglot optimizer audit."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+authors = [{ name = "Zuhal Karadavut" }]
+keywords = [
+    "sql",
+    "three-valued-logic",
+    "lean4",
+    "formal-verification",
+    "query-optimization",
+    "database",
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Database",
+    "Topic :: Software Development :: Quality Assurance",
+    "Typing :: Typed",
+]
+dependencies = []
+
+[project.optional-dependencies]
+audit = [
+    "duckdb>=1.1",
+    "sqlglot>=25.0",
+]
+dev = [
+    "ruff>=0.8",
+    "vulture>=2.11",
+    "pylint>=3.3",
+]
+
+[project.urls]
+Homepage = "https://zuhalsicimkaradavut.com/sql-null/"
+Repository = "https://github.com/zuhalsicim/sql-rewrite-scorecard"
+Issues = "https://github.com/zuhalsicim/sql-rewrite-scorecard/issues"
+
+[project.scripts]
+sql-rewrite-gate = "sql_rewrite_scorecard.cli:main"
+sql-optimizer-audit = "sql_rewrite_scorecard.optimizer_audit:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+sql_rewrite_scorecard = ["py.typed"]
+
 [tool.ruff]
 line-length = 120
 target-version = "py311"
+src = ["src", "tests", "scripts", "examples"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "ARG", "BLE"]
 
 [tool.vulture]
 min_confidence = 60
-paths = ["optimizer_audit.py", "schema_gate.py", "tests"]
+paths = [
+    "src/sql_rewrite_scorecard",
+    "optimizer_audit.py",
+    "schema_gate.py",
+    "scripts",
+    "examples",
+    "tests",
+]

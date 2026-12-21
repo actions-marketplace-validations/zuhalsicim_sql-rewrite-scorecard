@@ -1,0 +1,332 @@
+# Copyright 2026 Zuhal Karadavut
+# SPDX-License-Identifier: Apache-2.0
+
+"""SQL AST/token visitors for FROM/JOIN null-extension trees, CTEs, and NOT IN sites."""
+
+from __future__ import annotations
+
+from sql_rewrite_scorecard.models import JoinNode, NotInSite, QueryAnalysis, SourceRef, Token
+from sql_rewrite_scorecard.subquery_sites import (
+    collect_not_in_sites_with,
+    extract_lhs_column_ref,
+    format_ref,
+    has_not_in_tokens,
+    parse_bare_column_ref,
+    split_compound_branches,
+)
+from sql_rewrite_scorecard.tokens import (
+    FROM_STOP_KEYWORDS,
+    NON_ALIAS_KEYWORDS,
+    find_matching_paren,
+    is_punct,
+    is_subquery_tokens,
+    is_word,
+    unwrap_parens,
+)
+
+
+def parse_optional_alias(tokens: list[Token], idx: int) -> tuple[str | None, int]:
+    if is_word(tokens, idx, "AS"):
+        if idx + 1 < len(tokens) and tokens[idx + 1][0] in ("WORD", "IDENT"):
+            return tokens[idx + 1][1].lower(), idx + 2
+        raise ValueError("Expected alias after AS.")
+    if idx < len(tokens):
+        kind, val = tokens[idx]
+        if kind == "IDENT":
+            return val.lower(), idx + 1
+        if kind == "WORD" and val.upper() not in NON_ALIAS_KEYWORDS:
+            return val.lower(), idx + 1
+    return None, idx
+
+
+def parse_join_op(tokens: list[Token], idx: int) -> tuple[str | None, int]:
+    if is_punct(tokens, idx, ","):
+        return "INNER", idx + 1
+    pos = idx
+    if is_word(tokens, pos, "NATURAL"):
+        pos += 1
+    join_kind = "INNER"
+    if is_word(tokens, pos, "LEFT", "RIGHT", "FULL"):
+        join_kind = tokens[pos][1].upper()
+        pos += 1
+        if is_word(tokens, pos, "OUTER"):
+            pos += 1
+    elif is_word(tokens, pos, "INNER", "CROSS"):
+        pos += 1
+    if is_word(tokens, pos, "JOIN"):
+        return join_kind, pos + 1
+    return None, idx
+
+
+def skip_join_condition(tokens: list[Token], idx: int, end: int) -> int:
+    if idx < end and is_word(tokens, idx, "USING"):
+        if idx + 1 < end and is_punct(tokens, idx + 1, "("):
+            close_idx = find_matching_paren(tokens, idx + 1)
+            return close_idx + 1
+        return idx + 1
+    if idx < end and is_word(tokens, idx, "ON"):
+        pos = idx + 1
+        depth = 0
+        while pos < end:
+            if is_punct(tokens, pos, "("):
+                depth += 1
+            elif is_punct(tokens, pos, ")"):
+                if depth == 0:
+                    break
+                depth -= 1
+            elif depth == 0:
+                if is_punct(tokens, pos, ";") or is_word(tokens, pos, *FROM_STOP_KEYWORDS):
+                    break
+                next_op, _ = parse_join_op(tokens, pos)
+                if next_op is not None:
+                    break
+            pos += 1
+        return pos
+    return idx
+
+
+def _collect_not_in_subqueries(
+    tokens: list[Token],
+    start: int,
+    end: int,
+    ctes: dict[str, JoinNode],
+    not_in_subqueries: list[JoinNode],
+) -> None:
+    pos = start
+    while pos < end:
+        if (
+            pos + 2 < end
+            and is_word(tokens, pos, "NOT")
+            and is_word(tokens, pos + 1, "IN")
+            and is_punct(tokens, pos + 2, "(")
+        ):
+            close_idx = find_matching_paren(tokens, pos + 2)
+            sub_tokens = tokens[pos + 3 : close_idx]
+            if is_subquery_tokens(sub_tokens):
+                sub_analysis = analyze_query_tokens(sub_tokens, ctes)
+                not_in_subqueries.append(sub_analysis.outer)
+                pos = close_idx + 1
+                continue
+        pos += 1
+
+
+def parse_table_factor(
+    tokens: list[Token],
+    idx: int,
+    end: int,
+    ctes: dict[str, JoinNode],
+    not_in_subqueries: list[JoinNode],
+) -> tuple[JoinNode, int]:
+    if idx >= end:
+        raise ValueError("Expected table reference in FROM clause.")
+    if is_punct(tokens, idx, "("):
+        close_idx = find_matching_paren(tokens, idx)
+        inner_tokens = tokens[idx + 1 : close_idx]
+        if is_subquery_tokens(inner_tokens):
+            inner_analysis = analyze_query_tokens(inner_tokens, ctes)
+            not_in_subqueries.extend(inner_analysis.not_in_subqueries)
+            alias, next_idx = parse_optional_alias(tokens, close_idx + 1)
+            extra: frozenset[SourceRef] = frozenset({(None, alias)}) if alias is not None else frozenset()
+            return JoinNode(
+                inner_analysis.outer.sources | extra,
+                inner_analysis.outer.null_extended,
+            ), next_idx
+        node, _ = parse_from_clause(tokens, idx + 1, close_idx, ctes, not_in_subqueries)
+        return node, close_idx + 1
+
+    kind, val = tokens[idx]
+    if kind not in ("WORD", "IDENT"):
+        raise ValueError(f"Unexpected token {val!r} in FROM clause.")
+    pos = idx + 1
+    table_name = val.lower()
+    schema_qualified = False
+    if pos + 1 < end and is_punct(tokens, pos, ".") and tokens[pos + 1][0] in ("WORD", "IDENT"):
+        table_name = tokens[pos + 1][1].lower()
+        pos += 2
+        schema_qualified = True
+    alias, pos = parse_optional_alias(tokens, pos)
+    ref: SourceRef = (table_name, alias or table_name)
+    if not schema_qualified and table_name in ctes:
+        cte_node = ctes[table_name]
+        return JoinNode(cte_node.sources | frozenset({ref}), cte_node.null_extended), pos
+    return JoinNode(frozenset({ref}), frozenset()), pos
+
+
+def parse_from_clause(
+    tokens: list[Token],
+    idx: int,
+    end: int,
+    ctes: dict[str, JoinNode],
+    not_in_subqueries: list[JoinNode],
+) -> tuple[JoinNode, int]:
+    node, pos = parse_table_factor(tokens, idx, end, ctes, not_in_subqueries)
+    while pos < end:
+        if is_punct(tokens, pos, ";") or is_punct(tokens, pos, ")"):
+            break
+        if is_word(tokens, pos, *FROM_STOP_KEYWORDS):
+            break
+        join_kind, after_op = parse_join_op(tokens, pos)
+        if join_kind is None:
+            break
+        is_comma = is_punct(tokens, pos, ",")
+        right, pos = parse_table_factor(tokens, after_op, end, ctes, not_in_subqueries)
+        if not is_comma:
+            cond_start = pos
+            pos = skip_join_condition(tokens, pos, end)
+            if pos > cond_start:
+                _collect_not_in_subqueries(tokens, cond_start, pos, ctes, not_in_subqueries)
+        sources = node.sources | right.sources
+        if join_kind == "LEFT":
+            null_extended = node.null_extended | right.sources
+        elif join_kind == "RIGHT":
+            null_extended = node.sources | right.null_extended
+        elif join_kind == "FULL":
+            null_extended = node.sources | right.sources
+        else:
+            null_extended = node.null_extended | right.null_extended
+        node = JoinNode(sources, null_extended)
+    return node, pos
+
+
+def parse_with_clauses(
+    tokens: list[Token],
+    outer_ctes: dict[str, JoinNode] | None,
+) -> tuple[
+    dict[str, JoinNode],
+    int,
+    list[JoinNode],
+    list[tuple[list[Token], dict[str, JoinNode]]],
+]:
+    ctes: dict[str, JoinNode] = dict(outer_ctes) if outer_ctes is not None else {}
+    cte_subqueries: list[JoinNode] = []
+    cte_bodies: list[tuple[list[Token], dict[str, JoinNode]]] = []
+    pos = 0
+    end = len(tokens)
+
+    if is_word(tokens, pos, "WITH"):
+        pos += 1
+        if is_word(tokens, pos, "RECURSIVE"):
+            pos += 1
+        while pos < end:
+            if tokens[pos][0] not in ("WORD", "IDENT"):
+                break
+            cte_name = tokens[pos][1].lower()
+            pos += 1
+            if is_punct(tokens, pos, "("):
+                pos = find_matching_paren(tokens, pos) + 1
+            if not is_word(tokens, pos, "AS"):
+                break
+            pos += 1
+            if is_word(tokens, pos, "NOT"):
+                pos += 1
+            if is_word(tokens, pos, "MATERIALIZED"):
+                pos += 1
+            if not is_punct(tokens, pos, "("):
+                raise ValueError("Expected parenthesized CTE query.")
+            close_idx = find_matching_paren(tokens, pos)
+            body_tokens = tokens[pos + 1 : close_idx]
+            cte_bodies.append((body_tokens, dict(ctes)))
+            cte_analysis = analyze_query_tokens(body_tokens, ctes)
+            ctes[cte_name] = cte_analysis.outer
+            cte_subqueries.extend(cte_analysis.not_in_subqueries)
+            pos = close_idx + 1
+            if is_punct(tokens, pos, ","):
+                pos += 1
+                continue
+            break
+
+    return ctes, pos, cte_subqueries, cte_bodies
+
+
+def analyze_query_tokens(
+    tokens: list[Token],
+    outer_ctes: dict[str, JoinNode] | None = None,
+) -> QueryAnalysis:
+    """Analyze a tokenized SQL query for base/CTE table sources and outer-join null extension."""
+    tokens = unwrap_parens(tokens)
+    ctes, pos, cte_subqueries, _ = parse_with_clauses(tokens, outer_ctes)
+    sources: set[SourceRef] = set()
+    null_extended: set[SourceRef] = set()
+    not_in_subqueries: list[JoinNode] = list(cte_subqueries)
+    end = len(tokens)
+
+    depth = 0
+    expect_compound_branch = True
+    while pos < end:
+        if depth == 0 and expect_compound_branch and is_punct(tokens, pos, "("):
+            close_idx = find_matching_paren(tokens, pos)
+            branch_tokens = tokens[pos + 1 : close_idx]
+            if is_subquery_tokens(branch_tokens):
+                branch = analyze_query_tokens(branch_tokens, ctes)
+                sources.update(branch.outer.sources)
+                null_extended.update(branch.outer.null_extended)
+                not_in_subqueries.extend(branch.not_in_subqueries)
+                pos = close_idx + 1
+                expect_compound_branch = False
+                continue
+        if depth == 0 and is_word(tokens, pos, "UNION", "INTERSECT", "EXCEPT"):
+            pos += 1
+            if is_word(tokens, pos, "ALL"):
+                pos += 1
+            expect_compound_branch = True
+            continue
+        if depth == 0:
+            expect_compound_branch = False
+        if (
+            pos + 2 < end
+            and is_word(tokens, pos, "NOT")
+            and is_word(tokens, pos + 1, "IN")
+            and is_punct(tokens, pos + 2, "(")
+        ):
+            close_idx = find_matching_paren(tokens, pos + 2)
+            sub_tokens = tokens[pos + 3 : close_idx]
+            if is_subquery_tokens(sub_tokens):
+                sub_analysis = analyze_query_tokens(sub_tokens, ctes)
+                not_in_subqueries.append(sub_analysis.outer)
+                pos = close_idx + 1
+                continue
+        if is_punct(tokens, pos, "("):
+            depth += 1
+            pos += 1
+            continue
+        if is_punct(tokens, pos, ")"):
+            depth = max(0, depth - 1)
+            pos += 1
+            continue
+        if depth == 0 and is_word(tokens, pos, "FROM"):
+            from_node, pos = parse_from_clause(tokens, pos + 1, end, ctes, not_in_subqueries)
+            sources.update(from_node.sources)
+            null_extended.update(from_node.null_extended)
+            continue
+        pos += 1
+
+    return QueryAnalysis(
+        JoinNode(frozenset(sources), frozenset(null_extended)),
+        tuple(not_in_subqueries),
+    )
+
+
+def collect_not_in_sites(
+    tokens: list[Token],
+    outer_ctes: dict[str, JoinNode] | None = None,
+) -> list[NotInSite]:
+    return collect_not_in_sites_with(
+        tokens,
+        outer_ctes,
+        analyze_fn=analyze_query_tokens,
+        parse_with_fn=parse_with_clauses,
+    )
+
+
+__all__ = [
+    "analyze_query_tokens",
+    "collect_not_in_sites",
+    "extract_lhs_column_ref",
+    "format_ref",
+    "has_not_in_tokens",
+    "parse_bare_column_ref",
+    "parse_from_clause",
+    "parse_table_factor",
+    "parse_with_clauses",
+    "split_compound_branches",
+]

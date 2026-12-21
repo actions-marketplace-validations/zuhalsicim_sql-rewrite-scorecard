@@ -1,3 +1,6 @@
+# Copyright 2026 Zuhal Karadavut
+# SPDX-License-Identifier: Apache-2.0
+
 """Zero-dependency SQLite3 execution oracle for the 10 Lean 4 SQL rewrite rules.
 
 Verifies that real SQLite3 execution matches every counterexample and conditional
@@ -30,9 +33,7 @@ class TestSqliteScorecardOracle(unittest.TestCase):
             "INSERT INTO r VALUES (2), (NULL);",
         ]
         q_not_in = "SELECT x FROM l WHERE x NOT IN (SELECT y FROM r) ORDER BY x"
-        q_not_exists = (
-            "SELECT x FROM l WHERE NOT EXISTS (SELECT 1 FROM r WHERE r.y = l.x) ORDER BY x"
-        )
+        q_not_exists = "SELECT x FROM l WHERE NOT EXISTS (SELECT 1 FROM r WHERE r.y = l.x) ORDER BY x"
         self.assertEqual(run_db(ddl_subq_null, q_not_in), [])
         self.assertEqual(run_db(ddl_subq_null, q_not_exists), [(1,), (3,)])
 
@@ -122,14 +123,8 @@ class TestSqliteScorecardOracle(unittest.TestCase):
             "CREATE TABLE r (k INT NOT NULL, val INT);",
             "INSERT INTO r VALUES (10, 99);",
         ]
-        q_where = (
-            "SELECT l.id, r.val FROM l LEFT JOIN r ON l.k = r.k "
-            "WHERE r.val = 99 ORDER BY l.id"
-        )
-        q_on = (
-            "SELECT l.id, r.val FROM l LEFT JOIN r ON l.k = r.k AND r.val = 99 "
-            "ORDER BY l.id"
-        )
+        q_where = "SELECT l.id, r.val FROM l LEFT JOIN r ON l.k = r.k WHERE r.val = 99 ORDER BY l.id"
+        q_on = "SELECT l.id, r.val FROM l LEFT JOIN r ON l.k = r.k AND r.val = 99 ORDER BY l.id"
         self.assertEqual(run_db(ddl_partial, q_where), [(1, 99)])
         self.assertEqual(run_db(ddl_partial, q_on), [(1, 99), (2, None)])
 

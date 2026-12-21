@@ -1,0 +1,317 @@
+# Copyright 2026 Zuhal Karadavut
+# SPDX-License-Identifier: Apache-2.0
+
+"""Lean 4-backed SQL 3VL rewrite rule checkers (Rules 1, 2, 4, 5, 7, and 10)."""
+
+from __future__ import annotations
+
+import sqlite3
+
+from sql_rewrite_scorecard.ast_visitors import extract_lhs_column_ref, parse_bare_column_ref
+from sql_rewrite_scorecard.models import JoinNode, QueryFinding, Token
+from sql_rewrite_scorecard.nullability import (
+    find_null_extended_ref,
+    inspect_column_nullability,
+    is_nonnull_literal,
+    is_shadowed_bool_column,
+)
+from sql_rewrite_scorecard.rule01_not_in import (
+    allow_not_in_to_not_exists,
+    evaluate_not_in_site,
+    rule01_theorem,
+)
+from sql_rewrite_scorecard.rule_tautology import check_rule04_expr, check_rule10_self_equality
+from sql_rewrite_scorecard.tokens import (
+    FLIPPED_OPS,
+    collect_atomic_predicates,
+    find_matching_paren,
+    format_tokens,
+    is_is_null_predicate,
+    is_null_literal,
+    is_punct,
+    is_subquery_tokens,
+    is_word,
+    parse_simple_comparison,
+    split_top_level_commas,
+    unwrap_parens,
+)
+
+
+def check_rule02_count(
+    conn: sqlite3.Connection,
+    branch_tokens: list[Token],
+    node: JoinNode,
+    tables: dict[str, str],
+    columns: dict[str, dict[str, str]],
+    *,
+    source: str,
+    stmt_index: int,
+    line: int,
+    stmt_sql: str,
+) -> list[QueryFinding]:
+    """Check Rule 2: COUNT(col) equivalence to COUNT(*) on nullable or outer-joined columns."""
+    findings: list[QueryFinding] = []
+    idx = 0
+    end = len(branch_tokens)
+    while idx < end:
+        if is_punct(branch_tokens, idx, "("):
+            close_idx = find_matching_paren(branch_tokens, idx)
+            if is_subquery_tokens(branch_tokens[idx + 1 : close_idx]):
+                idx = close_idx + 1
+                continue
+        if idx + 1 < end and is_word(branch_tokens, idx, "COUNT") and is_punct(branch_tokens, idx + 1, "("):
+            close_idx = find_matching_paren(branch_tokens, idx + 1)
+            arg_tokens = branch_tokens[idx + 2 : close_idx]
+            idx = close_idx + 1
+            if is_word(arg_tokens, 0, "DISTINCT"):
+                continue
+            if is_word(arg_tokens, 0, "ALL"):
+                arg_tokens = arg_tokens[1:]
+            if not arg_tokens or arg_tokens == [("OTHER", "*")]:
+                continue
+            unwrapped_arg = unwrap_parens(arg_tokens)
+            if not unwrapped_arg or is_nonnull_literal(unwrapped_arg, node, tables, columns):
+                continue
+            if is_null_literal(unwrapped_arg):
+                findings.append(
+                    QueryFinding(
+                        source=source,
+                        statement_index=stmt_index,
+                        line=line,
+                        outer_column="NULL",
+                        inner_column="",
+                        allowed=False,
+                        reason="Blocked: COUNT(NULL) skips NULL values and is not equivalent to COUNT(*).",
+                        query=stmt_sql,
+                        rule="rule02",
+                        lean_theorem="rule02_unsound_nullable",
+                    )
+                )
+                continue
+            col_ref = is_shadowed_bool_column(unwrapped_arg, node, tables, columns) or parse_bare_column_ref(
+                unwrapped_arg
+            )
+            if col_ref is None:
+                expr_label = format_tokens(unwrapped_arg)
+                findings.append(
+                    QueryFinding(
+                        source=source,
+                        statement_index=stmt_index,
+                        line=line,
+                        outer_column=expr_label,
+                        inner_column="",
+                        allowed=False,
+                        reason=(
+                            f"Blocked: COUNT({expr_label}) targets an expression whose non-nullability "
+                            "cannot be verified against the schema; equivalence to COUNT(*) is not guaranteed."
+                        ),
+                        query=stmt_sql,
+                        rule="rule02",
+                        lean_theorem="rule02_unsound_nullable",
+                    )
+                )
+                continue
+            info = inspect_column_nullability(conn, col_ref, node, tables, columns)
+            if info.error is not None:
+                allowed, theorem, reason = False, "rule02_unsound_nullable", info.error
+            elif not info.is_not_null:
+                allowed, theorem = False, "rule02_unsound_nullable"
+                reason = (
+                    f"Blocked: {info.label} is nullable; "
+                    f"COUNT({info.label}) skips NULL rows and is not equivalent to COUNT(*)."
+                )
+            elif info.is_null_extended:
+                allowed, theorem = False, "rule02_unsound_nullable"
+                reason = (
+                    f"Blocked: {info.label} can be null-extended by an outer join; "
+                    f"COUNT({info.label}) skips unmatched NULL rows and is not equivalent to COUNT(*)."
+                )
+            else:
+                allowed, theorem = True, "rule02_sound_not_null"
+                reason = (
+                    f"Allowed: {info.label} is NOT NULL and not null-extended by an outer join; "
+                    f"COUNT({info.label}) equals COUNT(*)."
+                )
+            findings.append(
+                QueryFinding(
+                    source=source,
+                    statement_index=stmt_index,
+                    line=line,
+                    outer_column=info.label,
+                    inner_column="",
+                    allowed=allowed,
+                    reason=reason,
+                    query=stmt_sql,
+                    rule="rule02",
+                    lean_theorem=theorem,
+                )
+            )
+            continue
+        idx += 1
+    return findings
+
+
+def check_rule05_where(
+    conn: sqlite3.Connection,
+    where_tokens: list[Token],
+    node: JoinNode,
+    tables: dict[str, str],
+    columns: dict[str, dict[str, str]],
+    *,
+    source: str,
+    stmt_index: int,
+    line: int,
+    stmt_sql: str,
+) -> list[QueryFinding]:
+    """Check Rule 5: OUTER JOIN ... WHERE filter on null-producing outer-join columns."""
+    if not node.null_extended:
+        return []
+    findings: list[QueryFinding] = []
+    for atom in collect_atomic_predicates(where_tokens):
+        if is_is_null_predicate(atom):
+            continue
+        match_label: str | None = None
+        rhs_desc = ""
+        comp = parse_simple_comparison(atom)
+        if comp is not None:
+            lhs, op, rhs = comp
+            lhs_label = find_null_extended_ref(lhs, conn, node, tables, columns)
+            if lhs_label is not None:
+                match_label = lhs_label
+                rhs_desc = f"{op} {format_tokens(rhs)}"
+            else:
+                rhs_label = find_null_extended_ref(rhs, conn, node, tables, columns)
+                if rhs_label is not None:
+                    match_label = rhs_label
+                    rhs_desc = f"{FLIPPED_OPS[op]} {format_tokens(lhs)}"
+        else:
+            paren_depth = 0
+            for idx in range(len(atom)):
+                if is_punct(atom, idx, "("):
+                    paren_depth += 1
+                elif is_punct(atom, idx, ")"):
+                    paren_depth = max(0, paren_depth - 1)
+                elif paren_depth == 0:
+                    if is_word(atom, idx, "IN") and not is_word(atom, idx - 1, "NOT") and is_punct(atom, idx + 1, "("):
+                        lhs_label = find_null_extended_ref(atom[:idx], conn, node, tables, columns)
+                        if lhs_label is not None:
+                            match_label = lhs_label
+                            rhs_desc = f"IN {format_tokens(atom[idx + 1 :])}"
+                        break
+                    if is_word(atom, idx, "LIKE", "ILIKE", "BETWEEN"):
+                        op_word = atom[idx][1].upper()
+                        op_start = idx - 1 if idx > 0 and is_word(atom, idx - 1, "NOT") else idx
+                        op_prefix = f"NOT {op_word}" if op_start < idx else op_word
+                        lhs_label = find_null_extended_ref(atom[:op_start], conn, node, tables, columns)
+                        if lhs_label is not None:
+                            match_label = lhs_label
+                            rhs_desc = f"{op_prefix} {format_tokens(atom[idx + 1 :])}"
+                        break
+        if match_label is not None:
+            findings.append(
+                QueryFinding(
+                    source=source,
+                    statement_index=stmt_index,
+                    line=line,
+                    outer_column=match_label,
+                    inner_column=rhs_desc,
+                    allowed=False,
+                    reason=(
+                        f"Blocked: WHERE filters null-producing outer-join column {match_label}; "
+                        "pushing this predicate into ON changes output row counts unless every preserved row matches."
+                    ),
+                    query=stmt_sql,
+                    rule="rule05",
+                    lean_theorem="rule05_unsound_outer_join",
+                )
+            )
+    return findings
+
+
+def check_rule07_not_in_null_list(
+    conn: sqlite3.Connection,
+    branch_tokens: list[Token],
+    node: JoinNode,
+    tables: dict[str, str],
+    columns: dict[str, dict[str, str]],
+    *,
+    source: str,
+    stmt_index: int,
+    line: int,
+    stmt_sql: str,
+) -> list[QueryFinding]:
+    """Check Rule 7: x NOT IN (..., NULL, ...) literal value lists containing NULL."""
+    findings: list[QueryFinding] = []
+    idx = 0
+    end = len(branch_tokens)
+    while idx < end:
+        if (
+            idx + 2 < end
+            and is_word(branch_tokens, idx, "NOT")
+            and is_word(branch_tokens, idx + 1, "IN")
+            and is_punct(branch_tokens, idx + 2, "(")
+        ):
+            close_idx = find_matching_paren(branch_tokens, idx + 2)
+            inner_tokens = branch_tokens[idx + 3 : close_idx]
+            if not is_subquery_tokens(inner_tokens):
+                items = split_top_level_commas(inner_tokens)
+                if any(is_null_literal(item) for item in items):
+                    lhs_ref = extract_lhs_column_ref(branch_tokens, idx)
+                    if lhs_ref is not None:
+                        info = inspect_column_nullability(conn, lhs_ref, node, tables, columns)
+                        lhs_label = info.label
+                    else:
+                        lhs_label = "<expression>"
+                    list_label = "(" + ", ".join(format_tokens(item) for item in items) + ")"
+                    findings.append(
+                        QueryFinding(
+                            source=source,
+                            statement_index=stmt_index,
+                            line=line,
+                            outer_column=lhs_label,
+                            inner_column=list_label,
+                            allowed=False,
+                            reason=(
+                                f"Blocked: {lhs_label} NOT IN {list_label} contains NULL; "
+                                "under SQL three-valued logic, NOT IN with a NULL element evaluates to "
+                                "UNKNOWN or FALSE and drops every row."
+                            ),
+                            query=stmt_sql,
+                            rule="rule07",
+                            lean_theorem="rule07_not_in_with_null_always_false",
+                        )
+                    )
+                findings.extend(
+                    check_rule07_not_in_null_list(
+                        conn,
+                        inner_tokens,
+                        node,
+                        tables,
+                        columns,
+                        source=source,
+                        stmt_index=stmt_index,
+                        line=line,
+                        stmt_sql=stmt_sql,
+                    )
+                )
+            idx = close_idx + 1
+            continue
+        if is_punct(branch_tokens, idx, "("):
+            close_idx = find_matching_paren(branch_tokens, idx)
+            if is_subquery_tokens(branch_tokens[idx + 1 : close_idx]):
+                idx = close_idx + 1
+                continue
+        idx += 1
+    return findings
+
+
+__all__ = [
+    "allow_not_in_to_not_exists",
+    "check_rule02_count",
+    "check_rule04_expr",
+    "check_rule05_where",
+    "check_rule07_not_in_null_list",
+    "check_rule10_self_equality",
+    "evaluate_not_in_site",
+    "rule01_theorem",
+]
