@@ -153,6 +153,8 @@ class ColumnNullability:
 class JoinNode:
     sources: frozenset[SourceRef]
     null_extended: frozenset[SourceRef]
+    # A total row of ROLLUP, CUBE or GROUPING SETS can hold NULL in these sources.
+    total_row: bool = False
 
 
 @dataclass(frozen=True)
@@ -166,3 +168,5 @@ class NotInSite:
     outer_node: JoinNode
     lhs_ref: ColumnRef | None
     inner_branches: tuple[tuple[JoinNode, ColumnRef | None], ...]
+    # The queries around this one, innermost first.
+    enclosing: tuple[JoinNode, ...] = ()

@@ -5,12 +5,15 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from sql_rewrite_scorecard.models import JoinNode, NotInSite, QueryAnalysis, SourceRef, Token
 from sql_rewrite_scorecard.subquery_sites import (
     collect_not_in_sites_with,
     extract_lhs_column_ref,
     format_ref,
     has_not_in_tokens,
+    has_total_row,
     parse_bare_column_ref,
     split_compound_branches,
 )
@@ -130,6 +133,7 @@ def parse_table_factor(
             return JoinNode(
                 inner_analysis.outer.sources | extra,
                 inner_analysis.outer.null_extended,
+                inner_analysis.outer.total_row or has_total_row(inner_tokens),
             ), next_idx
         node, _ = parse_from_clause(tokens, idx + 1, close_idx, ctes, not_in_subqueries)
         return node, close_idx + 1
@@ -148,7 +152,7 @@ def parse_table_factor(
     ref: SourceRef = (table_name, alias or table_name)
     if not schema_qualified and table_name in ctes:
         cte_node = ctes[table_name]
-        return JoinNode(cte_node.sources | frozenset({ref}), cte_node.null_extended), pos
+        return JoinNode(cte_node.sources | frozenset({ref}), cte_node.null_extended, cte_node.total_row), pos
     return JoinNode(frozenset({ref}), frozenset()), pos
 
 
@@ -184,7 +188,7 @@ def parse_from_clause(
             null_extended = node.sources | right.sources
         else:
             null_extended = node.null_extended | right.null_extended
-        node = JoinNode(sources, null_extended)
+        node = JoinNode(sources, null_extended, node.total_row or right.total_row)
     return node, pos
 
 
@@ -227,7 +231,9 @@ def parse_with_clauses(
             body_tokens = tokens[pos + 1 : close_idx]
             cte_bodies.append((body_tokens, dict(ctes)))
             cte_analysis = analyze_query_tokens(body_tokens, ctes)
-            ctes[cte_name] = cte_analysis.outer
+            ctes[cte_name] = replace(
+                cte_analysis.outer, total_row=cte_analysis.outer.total_row or has_total_row(body_tokens)
+            )
             cte_subqueries.extend(cte_analysis.not_in_subqueries)
             pos = close_idx + 1
             if is_punct(tokens, pos, ","):
@@ -247,6 +253,7 @@ def analyze_query_tokens(
     ctes, pos, cte_subqueries, _ = parse_with_clauses(tokens, outer_ctes)
     sources: set[SourceRef] = set()
     null_extended: set[SourceRef] = set()
+    total_row = False
     not_in_subqueries: list[JoinNode] = list(cte_subqueries)
     end = len(tokens)
 
@@ -260,6 +267,7 @@ def analyze_query_tokens(
                 branch = analyze_query_tokens(branch_tokens, ctes)
                 sources.update(branch.outer.sources)
                 null_extended.update(branch.outer.null_extended)
+                total_row = total_row or branch.outer.total_row
                 not_in_subqueries.extend(branch.not_in_subqueries)
                 pos = close_idx + 1
                 expect_compound_branch = False
@@ -297,11 +305,12 @@ def analyze_query_tokens(
             from_node, pos = parse_from_clause(tokens, pos + 1, end, ctes, not_in_subqueries)
             sources.update(from_node.sources)
             null_extended.update(from_node.null_extended)
+            total_row = total_row or from_node.total_row
             continue
         pos += 1
 
     return QueryAnalysis(
-        JoinNode(frozenset(sources), frozenset(null_extended)),
+        JoinNode(frozenset(sources), frozenset(null_extended), total_row),
         tuple(not_in_subqueries),
     )
 

@@ -99,7 +99,7 @@ Full 10-rule verdicts, counterexamples, and Lean theorem names are in [SCORECARD
 
 | Rule ID | SQL Pattern Checked | Blocked Condition | Lean Theorems |
 | :--- | :--- | :--- | :--- |
-| `rule01` | `x NOT IN (SELECT y FROM R)` | Either column is nullable, null-extended by an outer join, or has a mismatched collation. | `rule01_unsound_nullable`, `rule01_unsound_outer_null`, `rule01_sound_not_null` |
+| `rule01` | `x NOT IN (SELECT y FROM R)` | Either column is nullable, null-extended by an outer join, `NULL` in a total row of `ROLLUP`, `CUBE` or `GROUPING SETS`, or has a mismatched collation. | `rule01_unsound_nullable`, `rule01_unsound_outer_null`, `rule01_sound_not_null` |
 | `rule02` | `COUNT(col)` vs `COUNT(*)` | Column is nullable, null-extended by an outer join, `NULL`, or an unverified expression. | `rule02_unsound_nullable`, `rule02_sound_not_null` |
 | `rule04` | `WHERE x = c OR x <> c` (or `!=`) | Either operand is nullable, null-extended by an outer join, `NULL`, or swapped with mismatched collations. | `rule04_unsound_nullable`, `rule04_sound_not_null` |
 | `rule05` | `OUTER JOIN ... WHERE r.col <op> ...` | `WHERE` filters a null-producing outer-join column with `=`, `<>`, `!=`, `<`, `<=`, `>`, `>=`, `IN`, `LIKE`, or `BETWEEN` (excluding `IS NULL` and `IS NOT NULL`). | `rule05_unsound_outer_join` |

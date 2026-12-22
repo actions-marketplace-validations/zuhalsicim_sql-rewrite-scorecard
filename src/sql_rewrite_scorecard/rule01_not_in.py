@@ -7,8 +7,8 @@ from __future__ import annotations
 
 import sqlite3
 
-from sql_rewrite_scorecard.ast_visitors import analyze_query_tokens, format_ref
-from sql_rewrite_scorecard.models import GateDecision, NotInSite
+from sql_rewrite_scorecard.ast_visitors import analyze_query_tokens, collect_not_in_sites, format_ref
+from sql_rewrite_scorecard.models import GateDecision, JoinNode, NotInSite
 from sql_rewrite_scorecard.nullability import (
     IDENT_RE,
     column_collation,
@@ -17,6 +17,43 @@ from sql_rewrite_scorecard.nullability import (
     resolve_column_ref,
 )
 from sql_rewrite_scorecard.tokens import tokenize_sql
+
+
+def _owning_scope(table: str, alias: str | None, scopes: tuple[JoinNode, ...]) -> JoinNode | None:
+    """Return the innermost query whose FROM clause names the table."""
+    alias_key = alias.lower() if alias is not None else None
+    for scope in scopes:
+        if any(matches_source(ref, table.lower(), alias_key) for ref in scope.sources):
+            return scope
+    return None
+
+
+def _check_total_row(
+    site: NotInSite,
+    outer_table: str,
+    outer_column: str,
+    outer_alias: str | None,
+    inner_table: str,
+    inner_alias: str | None,
+) -> GateDecision | None:
+    """Return a blocking GateDecision if a total row can put NULL into either column."""
+    around = (site.outer_node, *site.enclosing)
+    outer_scope = _owning_scope(outer_table, outer_alias, around)
+    if outer_scope is not None and outer_scope.total_row:
+        return GateDecision(
+            False,
+            f"Blocked: {outer_alias or outer_table}.{outer_column} is NULL in a total row of ROLLUP, CUBE or "
+            "GROUPING SETS; NOT IN to NOT EXISTS is unsound under SQL three-valued logic.",
+        )
+    for inner_node, _ in site.inner_branches:
+        inner_scope = _owning_scope(inner_table, inner_alias, (inner_node, *around))
+        if inner_scope is not None and inner_scope.total_row:
+            return GateDecision(
+                False,
+                "Blocked: the NOT IN subquery returns a total row of ROLLUP, CUBE or GROUPING SETS, where the key is "
+                "NULL; NOT IN to NOT EXISTS is unsound under SQL three-valued logic.",
+            )
+    return None
 
 
 def _check_query_outer_join(
@@ -90,6 +127,10 @@ def _check_query_outer_join(
             f"Blocked: {inner_label} can be null-extended by an outer join in the NOT IN subquery; "
             "NOT IN to NOT EXISTS is unsound under SQL three-valued logic.",
         )
+    for site in collect_not_in_sites(tokens):
+        block = _check_total_row(site, outer_table, outer_column, outer_alias, inner_table, inner_alias)
+        if block is not None:
+            return block
     return None
 
 
@@ -205,6 +246,7 @@ def evaluate_not_in_site(
         return outer_label, inner_label, GateDecision(False, outer_resolved)
     outer_table, outer_col, outer_alias = outer_resolved
     outer_label = f"{outer_alias or outer_table}.{outer_col}"
+    outer_scope = _owning_scope(outer_table, outer_alias, (site.outer_node, *site.enclosing)) or site.outer_node
 
     if not site.inner_branches:
         return (
@@ -231,6 +273,12 @@ def evaluate_not_in_site(
         inner_table, inner_col, inner_alias = inner_resolved
         cur_inner_label = f"{inner_alias or inner_table}.{inner_col}"
         resolved_inner_labels.append(cur_inner_label)
+        inner_scope = (
+            _owning_scope(inner_table, inner_alias, (inner_node, site.outer_node, *site.enclosing)) or inner_node
+        )
+        total_row_block = _check_total_row(site, outer_table, outer_col, outer_alias, inner_table, inner_alias)
+        if total_row_block is not None:
+            return outer_label, cur_inner_label, total_row_block
         try:
             if single_site:
                 decision = allow_not_in_to_not_exists(
@@ -250,7 +298,7 @@ def evaluate_not_in_site(
                         outer_table.lower(),
                         outer_alias.lower() if outer_alias is not None else None,
                     )
-                    for ref in site.outer_node.null_extended
+                    for ref in outer_scope.null_extended
                 )
                 inner_null_ext = any(
                     matches_source(
@@ -258,7 +306,7 @@ def evaluate_not_in_site(
                         inner_table.lower(),
                         inner_alias.lower() if inner_alias is not None else None,
                     )
-                    for ref in inner_node.null_extended
+                    for ref in inner_scope.null_extended
                 )
                 decision = allow_not_in_to_not_exists(
                     conn,
@@ -296,6 +344,10 @@ def rule01_theorem(outer_label: str, inner_label: str, decision: GateDecision) -
     if "can be null-extended by an outer join;" in reason:
         return "rule01_unsound_outer_null"
     if "can be null-extended by an outer join in the NOT IN subquery;" in reason:
+        return "rule01_unsound_nullable"
+    if "is NULL in a total row" in reason:
+        return "rule01_unsound_outer_null"
+    if "subquery returns a total row" in reason:
         return "rule01_unsound_nullable"
     if "is nullable;" in reason:
         if outer_label in reason and inner_label not in reason:

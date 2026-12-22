@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
+from functools import partial
 
 from sql_rewrite_scorecard.models import ColumnRef, JoinNode, NotInSite, QueryAnalysis, Token
 from sql_rewrite_scorecard.tokens import (
@@ -13,11 +15,13 @@ from sql_rewrite_scorecard.tokens import (
     LHS_BOUNDARY_WORDS,
     LITERAL_KEYWORDS,
     NON_ALIAS_KEYWORDS,
+    extract_clause_slices,
     find_matching_open_paren,
     find_matching_paren,
     is_punct,
     is_subquery_tokens,
     is_word,
+    runs_before_grouping,
     unwrap_parens,
 )
 
@@ -112,6 +116,27 @@ def split_compound_branches(tokens: list[Token]) -> list[list[Token]]:
     return branches
 
 
+def _names_grouping_sets(clause: list[Token]) -> bool:
+    return any(
+        (is_word(clause, idx, "ROLLUP", "CUBE") and is_punct(clause, idx + 1, "("))
+        or (is_word(clause, idx, "GROUPING") and is_word(clause, idx + 1, "SETS"))
+        or (is_word(clause, idx, "WITH") and is_word(clause, idx + 1, "ROLLUP", "CUBE"))
+        for idx in range(len(clause))
+    )
+
+
+def has_total_row(tokens: list[Token]) -> bool:
+    """Return True if a branch of the query groups by ROLLUP, CUBE or GROUPING SETS."""
+    branches = split_compound_branches(unwrap_parens(tokens))
+    if len(branches) > 1:
+        return any(has_total_row(branch) for branch in branches)
+    return any(
+        _names_grouping_sets(clause)
+        for branch in branches
+        for clause in extract_clause_slices(branch, frozenset({"GROUP"}))
+    )
+
+
 def extract_select_target(branch: list[Token]) -> ColumnRef | None:
     unwrapped = unwrap_parens(branch)
     if not is_word(unwrapped, 0, "SELECT"):
@@ -174,7 +199,8 @@ def extract_subquery_branches_with(
             continue
         branch_analysis = analyze_fn(branch_unwrapped, ctes)
         target = extract_select_target(branch_unwrapped)
-        result.append((branch_analysis.outer, target))
+        node = branch_analysis.outer
+        result.append((replace(node, total_row=node.total_row or has_total_row(branch_unwrapped)), target))
     return result
 
 
@@ -184,26 +210,28 @@ def collect_not_in_sites_with(
     *,
     analyze_fn: AnalyzeFn,
     parse_with_fn: ParseWithFn,
+    enclosing: tuple[JoinNode, ...] = (),
 ) -> list[NotInSite]:
+    collect = partial(collect_not_in_sites_with, analyze_fn=analyze_fn, parse_with_fn=parse_with_fn)
     unwrapped = unwrap_parens(tokens)
     ctes, pos, _, cte_bodies = parse_with_fn(unwrapped, outer_ctes)
     sites: list[NotInSite] = []
     for body_tokens, body_ctes in cte_bodies:
-        sites.extend(
-            collect_not_in_sites_with(body_tokens, body_ctes, analyze_fn=analyze_fn, parse_with_fn=parse_with_fn)
-        )
+        sites.extend(collect(body_tokens, body_ctes, enclosing=enclosing))
 
     for branch in split_compound_branches(unwrapped[pos:]):
         branch_unwrapped = unwrap_parens(branch)
         if is_word(branch_unwrapped, 0, "WITH"):
-            sites.extend(
-                collect_not_in_sites_with(branch_unwrapped, ctes, analyze_fn=analyze_fn, parse_with_fn=parse_with_fn)
-            )
+            sites.extend(collect(branch_unwrapped, ctes, enclosing=enclosing))
             continue
-        branch_analysis = analyze_fn(branch_unwrapped, ctes)
+        before_grouping = analyze_fn(branch_unwrapped, ctes).outer
+        after_grouping = replace(
+            before_grouping, total_row=before_grouping.total_row or has_total_row(branch_unwrapped)
+        )
         idx = 0
         end = len(branch_unwrapped)
         while idx < end:
+            node = before_grouping if runs_before_grouping(branch_unwrapped, idx) else after_grouping
             if (
                 idx + 2 < end
                 and is_word(branch_unwrapped, idx, "NOT")
@@ -222,25 +250,20 @@ def collect_not_in_sites_with(
                     )
                     sites.append(
                         NotInSite(
-                            outer_node=branch_analysis.outer,
+                            outer_node=node,
                             lhs_ref=lhs_ref,
                             inner_branches=tuple(inner_branches),
+                            enclosing=enclosing,
                         )
                     )
-                    sites.extend(
-                        collect_not_in_sites_with(sub_tokens, ctes, analyze_fn=analyze_fn, parse_with_fn=parse_with_fn)
-                    )
+                    sites.extend(collect(sub_tokens, ctes, enclosing=(node, *enclosing)))
                     idx = close_idx + 1
                     continue
             if is_punct(branch_unwrapped, idx, "("):
                 close_idx = find_matching_paren(branch_unwrapped, idx)
                 inner_tokens = branch_unwrapped[idx + 1 : close_idx]
                 if is_subquery_tokens(inner_tokens):
-                    sites.extend(
-                        collect_not_in_sites_with(
-                            inner_tokens, ctes, analyze_fn=analyze_fn, parse_with_fn=parse_with_fn
-                        )
-                    )
+                    sites.extend(collect(inner_tokens, ctes, enclosing=(node, *enclosing)))
                     idx = close_idx + 1
                     continue
             idx += 1

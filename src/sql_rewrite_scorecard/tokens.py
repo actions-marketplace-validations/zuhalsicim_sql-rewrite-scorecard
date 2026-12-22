@@ -186,7 +186,12 @@ def unwrap_parens(tokens: list[Token]) -> list[Token]:
 
 def is_subquery_tokens(tokens: list[Token]) -> bool:
     unwrapped = unwrap_parens(tokens)
-    return bool(unwrapped) and is_word(unwrapped, 0, "SELECT", "WITH")
+    if is_punct(unwrapped, 0, "("):
+        close_idx = find_matching_paren(unwrapped, 0)
+        return is_word(unwrapped, close_idx + 1, "UNION", "INTERSECT", "EXCEPT") and is_subquery_tokens(
+            unwrapped[1:close_idx]
+        )
+    return is_word(unwrapped, 0, "SELECT", "WITH")
 
 
 def format_tokens(tokens: list[Token]) -> str:
@@ -270,6 +275,22 @@ def extract_clause_slices(tokens: list[Token], target_keywords: frozenset[str]) 
             continue
         pos += 1
     return clauses
+
+
+def runs_before_grouping(tokens: list[Token], idx: int) -> bool:
+    """Return True if position idx of a SELECT lies in FROM or WHERE, where no total row exists yet."""
+    depth = 0
+    seen_from = False
+    for pos in range(idx):
+        if is_punct(tokens, pos, "("):
+            depth += 1
+        elif is_punct(tokens, pos, ")"):
+            depth -= 1
+        elif depth == 0 and is_word(tokens, pos, "FROM"):
+            seen_from = True
+        elif depth == 0 and is_word(tokens, pos, "GROUP"):
+            return False
+    return seen_from
 
 
 def split_top_level_bool(tokens: list[Token], keyword: str) -> list[list[Token]]:
