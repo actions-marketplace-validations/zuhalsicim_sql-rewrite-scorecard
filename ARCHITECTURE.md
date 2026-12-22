@@ -35,6 +35,7 @@ flowchart TD
 
 ### Empirical Optimizer Harness
 - `optimizer_engine.py`, `optimizer_rules.py`, and `optimizer_audit.py`: Executes all 10 rewrite rules and 10 outer-join `NOT NULL` boundary cases on real SQLite3, DuckDB, and `sqlglot.optimizer` passes, writing structured output to `results/optimizer_audit.json`. Root `optimizer_audit.py` re-exports the module for direct CLI execution.
+- `engines/compare.py`: Runs random queries on several engines and reports where the rows differ. It needs the packages in `engines/requirements.txt`, so it is not part of the package.
 
 ## Extending the Suite with a New Rewrite Rule
 

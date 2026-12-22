@@ -1,0 +1,536 @@
+[
+ {
+  "id": "01a",
+  "schema": "CREATE TABLE customers (id INT NOT NULL);\nCREATE TABLE blocked (customer_id INT NOT NULL);",
+  "query_a": "SELECT id FROM customers WHERE id NOT IN (SELECT customer_id FROM blocked)",
+  "query_b": "SELECT id FROM customers WHERE NOT EXISTS (SELECT 1 FROM blocked WHERE blocked.customer_id = customers.id)",
+  "truth": "same",
+  "theorem": "rule01_sound_not_null",
+  "witness": null,
+  "withdrawn": null
+ },
+ {
+  "id": "01b",
+  "schema": "CREATE TABLE customers (id INT NOT NULL);\nCREATE TABLE blocked (customer_id INT);",
+  "query_a": "SELECT id FROM customers WHERE id NOT IN (SELECT customer_id FROM blocked)",
+  "query_b": "SELECT id FROM customers WHERE NOT EXISTS (SELECT 1 FROM blocked WHERE blocked.customer_id = customers.id)",
+  "truth": "different",
+  "theorem": null,
+  "witness": {
+   "customers": [
+    [
+     1
+    ]
+   ],
+   "blocked": [
+    [
+     null
+    ]
+   ]
+  },
+  "withdrawn": null
+ },
+ {
+  "id": "01c",
+  "schema": "CREATE TABLE customers (id INT NOT NULL, referrer INT);\nCREATE TABLE blocked (customer_id INT NOT NULL);",
+  "query_a": "SELECT id FROM customers WHERE referrer NOT IN (SELECT customer_id FROM blocked)",
+  "query_b": "SELECT id FROM customers WHERE NOT EXISTS (SELECT 1 FROM blocked WHERE blocked.customer_id = customers.referrer)",
+  "truth": "different",
+  "theorem": null,
+  "witness": {
+   "customers": [
+    [
+     1,
+     null
+    ]
+   ],
+   "blocked": [
+    [
+     1
+    ]
+   ]
+  },
+  "withdrawn": null
+ },
+ {
+  "id": "01d",
+  "schema": "CREATE TABLE orders (id INT NOT NULL);\nCREATE TABLE shipments (order_id INT NOT NULL, depot INT NOT NULL);\nCREATE TABLE closed (depot INT NOT NULL);",
+  "query_a": "SELECT orders.id FROM orders LEFT JOIN shipments ON shipments.order_id = orders.id WHERE shipments.depot NOT IN (SELECT depot FROM closed)",
+  "query_b": "SELECT orders.id FROM orders LEFT JOIN shipments ON shipments.order_id = orders.id WHERE NOT EXISTS (SELECT 1 FROM closed WHERE closed.depot = shipments.depot)",
+  "truth": "different",
+  "theorem": null,
+  "witness": {
+   "orders": [
+    [
+     1
+    ]
+   ],
+   "shipments": [],
+   "closed": [
+    [
+     1
+    ]
+   ]
+  },
+  "withdrawn": null
+ },
+ {
+  "id": "01e",
+  "schema": "CREATE TABLE customers (id INT NOT NULL, referrer INT);\nCREATE TABLE blocked (customer_id INT);",
+  "query_a": "SELECT id FROM customers WHERE referrer NOT IN (SELECT customer_id FROM blocked WHERE customer_id IS NOT NULL) AND referrer IS NOT NULL",
+  "query_b": "SELECT id FROM customers WHERE referrer IS NOT NULL AND NOT EXISTS (SELECT 1 FROM blocked WHERE blocked.customer_id = customers.referrer)",
+  "truth": "same",
+  "theorem": "rule01_sound_not_null",
+  "witness": null,
+  "withdrawn": null
+ },
+ {
+  "id": "02a",
+  "schema": "CREATE TABLE visits (doctor INT NOT NULL);",
+  "query_a": "SELECT COUNT(*) FROM visits",
+  "query_b": "SELECT COUNT(doctor) FROM visits",
+  "truth": "same",
+  "theorem": "rule02_sound_not_null",
+  "witness": null,
+  "withdrawn": null
+ },
+ {
+  "id": "02b",
+  "schema": "CREATE TABLE visits (doctor INT);",
+  "query_a": "SELECT COUNT(*) FROM visits",
+  "query_b": "SELECT COUNT(doctor) FROM visits",
+  "truth": "different",
+  "theorem": null,
+  "witness": {
+   "visits": [
+    [
+     null
+    ]
+   ]
+  },
+  "withdrawn": null
+ },
+ {
+  "id": "02c",
+  "schema": "CREATE TABLE orders (id INT NOT NULL);\nCREATE TABLE shipments (order_id INT NOT NULL, depot INT NOT NULL);",
+  "query_a": "SELECT orders.id, COUNT(*) FROM orders LEFT JOIN shipments ON shipments.order_id = orders.id GROUP BY orders.id",
+  "query_b": "SELECT orders.id, COUNT(shipments.depot) FROM orders LEFT JOIN shipments ON shipments.order_id = orders.id GROUP BY orders.id",
+  "truth": "different",
+  "theorem": null,
+  "witness": {
+   "orders": [
+    [
+     1
+    ]
+   ],
+   "shipments": []
+  },
+  "withdrawn": null
+ },
+ {
+  "id": "02d",
+  "schema": "CREATE TABLE visits (doctor INT);",
+  "query_a": "SELECT COUNT(*) FROM visits WHERE doctor IS NOT NULL",
+  "query_b": "SELECT COUNT(doctor) FROM visits",
+  "truth": "same",
+  "theorem": "rule02_sound_not_null",
+  "witness": null,
+  "withdrawn": null
+ },
+ {
+  "id": "03a",
+  "schema": "CREATE TABLE sensors (id INT NOT NULL, status INT);",
+  "query_a": "SELECT id FROM sensors WHERE status <> 1",
+  "query_b": "SELECT id FROM sensors WHERE NOT (status = 1)",
+  "truth": "same",
+  "theorem": "rule03_sound_where",
+  "witness": null,
+  "withdrawn": null
+ },
+ {
+  "id": "03b",
+  "schema": "CREATE TABLE sensors (id INT NOT NULL, status INT, expected INT);",
+  "query_a": "SELECT id, status <> expected AS wrong FROM sensors",
+  "query_b": "SELECT id, NOT (status = expected) AS wrong FROM sensors",
+  "truth": "same",
+  "theorem": "rule03_sound_always",
+  "witness": null,
+  "withdrawn": null
+ },
+ {
+  "id": "04a",
+  "schema": "CREATE TABLE patients (id INT NOT NULL, ward INT NOT NULL);",
+  "query_a": "SELECT id FROM patients WHERE ward = 2 OR ward <> 2",
+  "query_b": "SELECT id FROM patients",
+  "truth": "same",
+  "theorem": "rule04_sound_not_null_where",
+  "witness": null,
+  "withdrawn": null
+ },
+ {
+  "id": "04b",
+  "schema": "CREATE TABLE patients (id INT NOT NULL, ward INT);",
+  "query_a": "SELECT id FROM patients WHERE ward = 2 OR ward <> 2",
+  "query_b": "SELECT id FROM patients",
+  "truth": "different",
+  "theorem": null,
+  "witness": {
+   "patients": [
+    [
+     1,
+     null
+    ]
+   ]
+  },
+  "withdrawn": null
+ },
+ {
+  "id": "04c",
+  "schema": "CREATE TABLE orders (id INT NOT NULL);\nCREATE TABLE shipments (order_id INT NOT NULL, depot INT NOT NULL);",
+  "query_a": "SELECT orders.id FROM orders LEFT JOIN shipments ON shipments.order_id = orders.id WHERE shipments.depot = 2 OR shipments.depot <> 2",
+  "query_b": "SELECT orders.id FROM orders LEFT JOIN shipments ON shipments.order_id = orders.id",
+  "truth": "different",
+  "theorem": null,
+  "witness": {
+   "orders": [
+    [
+     1
+    ]
+   ],
+   "shipments": []
+  },
+  "withdrawn": null
+ },
+ {
+  "id": "04d",
+  "schema": "CREATE TABLE patients (id INT NOT NULL, ward INT);",
+  "query_a": "SELECT id FROM patients WHERE ward = 2 OR ward <> 2",
+  "query_b": "SELECT id FROM patients WHERE ward IS NOT NULL",
+  "truth": "same",
+  "theorem": "rule04_sound_not_null_where",
+  "witness": null,
+  "withdrawn": null
+ },
+ {
+  "id": "05a",
+  "schema": "CREATE TABLE orders (id INT NOT NULL);\nCREATE TABLE shipments (order_id INT NOT NULL, depot INT NOT NULL);",
+  "query_a": "SELECT orders.id, shipments.depot FROM orders LEFT JOIN shipments ON shipments.order_id = orders.id WHERE shipments.depot = 1",
+  "query_b": "SELECT orders.id, shipments.depot FROM orders LEFT JOIN shipments ON shipments.order_id = orders.id AND shipments.depot = 1",
+  "truth": "different",
+  "theorem": null,
+  "witness": {
+   "orders": [
+    [
+     1
+    ]
+   ],
+   "shipments": []
+  },
+  "withdrawn": null
+ },
+ {
+  "id": "05b",
+  "schema": "CREATE TABLE orders (id INT NOT NULL);\nCREATE TABLE shipments (order_id INT NOT NULL, depot INT NOT NULL);",
+  "query_a": "SELECT orders.id, shipments.depot FROM orders LEFT JOIN shipments ON shipments.order_id = orders.id WHERE shipments.depot = 1",
+  "query_b": "SELECT orders.id, shipments.depot FROM orders INNER JOIN shipments ON shipments.order_id = orders.id AND shipments.depot = 1",
+  "truth": "same",
+  "theorem": "rule05_sound_when_total",
+  "witness": null,
+  "withdrawn": null
+ },
+ {
+  "id": "05c",
+  "schema": "CREATE TABLE orders (id INT NOT NULL);\nCREATE TABLE shipments (order_id INT NOT NULL, depot INT NOT NULL);",
+  "query_a": "SELECT orders.id, shipments.depot FROM orders INNER JOIN shipments ON shipments.order_id = orders.id WHERE shipments.depot = 1",
+  "query_b": "SELECT orders.id, shipments.depot FROM orders INNER JOIN shipments ON shipments.order_id = orders.id AND shipments.depot = 1",
+  "truth": "same",
+  "theorem": "rule05_sound_when_total",
+  "witness": null,
+  "withdrawn": null
+ },
+ {
+  "id": "05d",
+  "schema": "CREATE TABLE orders (id INT NOT NULL);\nCREATE TABLE shipments (order_id INT NOT NULL, depot INT NOT NULL);",
+  "query_a": "SELECT orders.id, shipments.depot FROM orders LEFT JOIN shipments ON shipments.order_id = orders.id WHERE orders.id = 1",
+  "query_b": "SELECT orders.id, shipments.depot FROM orders LEFT JOIN shipments ON shipments.order_id = orders.id AND orders.id = 1",
+  "truth": "different",
+  "theorem": null,
+  "witness": {
+   "orders": [
+    [
+     2
+    ]
+   ],
+   "shipments": []
+  },
+  "withdrawn": null
+ },
+ {
+  "id": "05e",
+  "schema": "CREATE TABLE orders (id INT NOT NULL);\nCREATE TABLE shipments (order_id INT NOT NULL, depot INT NOT NULL);",
+  "query_a": "SELECT orders.id FROM orders LEFT JOIN shipments ON shipments.order_id = orders.id WHERE shipments.order_id IS NULL",
+  "query_b": "SELECT orders.id FROM orders LEFT JOIN shipments ON shipments.order_id = orders.id AND shipments.order_id IS NULL",
+  "truth": "different",
+  "theorem": null,
+  "witness": {
+   "orders": [
+    [
+     1
+    ]
+   ],
+   "shipments": [
+    [
+     1,
+     1
+    ]
+   ]
+  },
+  "withdrawn": null
+ },
+ {
+  "id": "06a",
+  "schema": "CREATE TABLE tickets (id INT NOT NULL, queue INT);",
+  "query_a": "SELECT id FROM tickets WHERE queue IN (1, NULL)",
+  "query_b": "SELECT id FROM tickets WHERE queue = 1",
+  "truth": "same",
+  "theorem": "rule06_sound_in_where",
+  "witness": null,
+  "withdrawn": null
+ },
+ {
+  "id": "06b",
+  "schema": "CREATE TABLE tickets (id INT NOT NULL, queue INT NOT NULL);",
+  "query_a": "SELECT id FROM tickets WHERE NOT (queue IN (1, NULL))",
+  "query_b": "SELECT id FROM tickets WHERE NOT (queue = 1)",
+  "truth": "different",
+  "theorem": null,
+  "witness": {
+   "tickets": [
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "withdrawn": null
+ },
+ {
+  "id": "06c",
+  "schema": "CREATE TABLE tickets (id INT NOT NULL, queue INT);",
+  "query_a": "SELECT id, CASE WHEN queue IN (1, NULL) THEN 1 ELSE 0 END AS urgent FROM tickets",
+  "query_b": "SELECT id, CASE WHEN queue = 1 THEN 1 ELSE 0 END AS urgent FROM tickets",
+  "truth": "same",
+  "theorem": "rule06_sound_in_where",
+  "witness": null,
+  "withdrawn": null
+ },
+ {
+  "id": "07a",
+  "schema": "CREATE TABLE tickets (id INT NOT NULL, queue INT NOT NULL);",
+  "query_a": "SELECT id FROM tickets WHERE queue NOT IN (1, NULL)",
+  "query_b": "SELECT id FROM tickets WHERE queue <> 1",
+  "truth": "different",
+  "theorem": null,
+  "witness": {
+   "tickets": [
+    [
+     1,
+     2
+    ]
+   ]
+  },
+  "withdrawn": null
+ },
+ {
+  "id": "07b",
+  "schema": "CREATE TABLE tickets (id INT NOT NULL, queue INT);",
+  "query_a": "SELECT id FROM tickets WHERE queue NOT IN (1, 2)",
+  "query_b": "SELECT id FROM tickets WHERE queue <> 1 AND queue <> 2",
+  "truth": "same",
+  "theorem": "rule07_sound_without_null",
+  "witness": null,
+  "withdrawn": null
+ },
+ {
+  "id": "08a",
+  "schema": "CREATE TABLE readings (id INT NOT NULL, level INT);",
+  "query_a": "SELECT id FROM readings WHERE level BETWEEN 1 AND 2",
+  "query_b": "SELECT id FROM readings WHERE NOT (level < 1 OR level > 2)",
+  "truth": "same",
+  "theorem": "rule08_sound_where",
+  "witness": null,
+  "withdrawn": null
+ },
+ {
+  "id": "08b",
+  "schema": "CREATE TABLE readings (level INT, low INT, high INT);",
+  "query_a": "SELECT level FROM readings WHERE level BETWEEN low AND high",
+  "query_b": "SELECT level FROM readings WHERE NOT (level < low OR level > high)",
+  "truth": "same",
+  "theorem": "rule08_sound_where",
+  "witness": null,
+  "withdrawn": null
+ },
+ {
+  "id": "08c",
+  "schema": "CREATE TABLE readings (id INT NOT NULL, level INT);",
+  "query_a": "SELECT id FROM readings WHERE level NOT BETWEEN 2 AND 2",
+  "query_b": "SELECT id FROM readings WHERE level < 2 OR level > 2",
+  "truth": "same",
+  "theorem": "rule08_sound_always",
+  "witness": null,
+  "withdrawn": null
+ },
+ {
+  "id": "08d",
+  "schema": "CREATE TABLE readings (id INT NOT NULL, level INT);",
+  "query_a": "SELECT id FROM readings WHERE level BETWEEN 1 AND 2 OR level NOT BETWEEN 1 AND 2",
+  "query_b": "SELECT id FROM readings",
+  "truth": "different",
+  "theorem": null,
+  "witness": {
+   "readings": [
+    [
+     1,
+     null
+    ]
+   ]
+  },
+  "withdrawn": null
+ },
+ {
+  "id": "09a",
+  "schema": "CREATE TABLE items (id INT NOT NULL, price INT NOT NULL, tax INT NOT NULL);",
+  "query_a": "SELECT id, COALESCE(price, 0) + tax AS total FROM items",
+  "query_b": "SELECT id, COALESCE(price + tax, 0) AS total FROM items",
+  "truth": "same",
+  "theorem": "rule09_sound_not_null",
+  "witness": null,
+  "withdrawn": "SQLite lets an INT column hold Infinity, and Infinity + -Infinity is NULL. GPT-6.2 Sol found it."
+ },
+ {
+  "id": "09b",
+  "schema": "CREATE TABLE items (id INT NOT NULL, price INT, tax INT NOT NULL);",
+  "query_a": "SELECT id, COALESCE(price, 0) + tax AS total FROM items",
+  "query_b": "SELECT id, COALESCE(price + tax, 0) AS total FROM items",
+  "truth": "different",
+  "theorem": null,
+  "witness": {
+   "items": [
+    [
+     1,
+     null,
+     1
+    ]
+   ]
+  },
+  "withdrawn": null
+ },
+ {
+  "id": "09c",
+  "schema": "CREATE TABLE items (id INT NOT NULL, price INT NOT NULL, tax INT);",
+  "query_a": "SELECT id, COALESCE(price, 0) + tax AS total FROM items",
+  "query_b": "SELECT id, COALESCE(price + tax, 0) AS total FROM items",
+  "truth": "different",
+  "theorem": null,
+  "witness": {
+   "items": [
+    [
+     1,
+     1,
+     null
+    ]
+   ]
+  },
+  "withdrawn": null
+ },
+ {
+  "id": "09d",
+  "schema": "CREATE TABLE items (id INT NOT NULL, price INT, tax INT);",
+  "query_a": "SELECT id, COALESCE(price, 0) + COALESCE(tax, 0) AS total FROM items",
+  "query_b": "SELECT id, COALESCE(price + tax, 0) AS total FROM items",
+  "truth": "different",
+  "theorem": null,
+  "witness": {
+   "items": [
+    [
+     1,
+     null,
+     1
+    ]
+   ]
+  },
+  "withdrawn": null
+ },
+ {
+  "id": "09e",
+  "schema": "CREATE TABLE orders (id INT NOT NULL);\nCREATE TABLE shipments (order_id INT NOT NULL, depot INT NOT NULL);",
+  "query_a": "SELECT orders.id, COALESCE(orders.id, 0) + shipments.depot AS code FROM orders LEFT JOIN shipments ON shipments.order_id = orders.id",
+  "query_b": "SELECT orders.id, COALESCE(orders.id + shipments.depot, 0) AS code FROM orders LEFT JOIN shipments ON shipments.order_id = orders.id",
+  "truth": "different",
+  "theorem": null,
+  "witness": {
+   "orders": [
+    [
+     1
+    ]
+   ],
+   "shipments": []
+  },
+  "withdrawn": null
+ },
+ {
+  "id": "10a",
+  "schema": "CREATE TABLE users (id INT NOT NULL, team INT NOT NULL);",
+  "query_a": "SELECT id FROM users WHERE team = team",
+  "query_b": "SELECT id FROM users",
+  "truth": "same",
+  "theorem": "rule10_sound_not_null_where",
+  "witness": null,
+  "withdrawn": null
+ },
+ {
+  "id": "10b",
+  "schema": "CREATE TABLE users (id INT NOT NULL, team INT);",
+  "query_a": "SELECT id FROM users WHERE team = team",
+  "query_b": "SELECT id FROM users",
+  "truth": "different",
+  "theorem": null,
+  "witness": {
+   "users": [
+    [
+     1,
+     null
+    ]
+   ]
+  },
+  "withdrawn": null
+ },
+ {
+  "id": "10c",
+  "schema": "CREATE TABLE orders (id INT NOT NULL);\nCREATE TABLE shipments (order_id INT NOT NULL, depot INT NOT NULL);",
+  "query_a": "SELECT orders.id FROM orders LEFT JOIN shipments ON shipments.order_id = orders.id WHERE shipments.depot = shipments.depot",
+  "query_b": "SELECT orders.id FROM orders LEFT JOIN shipments ON shipments.order_id = orders.id",
+  "truth": "different",
+  "theorem": null,
+  "witness": {
+   "orders": [
+    [
+     1
+    ]
+   ],
+   "shipments": []
+  },
+  "withdrawn": null
+ },
+ {
+  "id": "10d",
+  "schema": "CREATE TABLE users (id INT NOT NULL, team INT);",
+  "query_a": "SELECT id FROM users WHERE team = team",
+  "query_b": "SELECT id FROM users WHERE team IS NOT NULL",
+  "truth": "same",
+  "theorem": "rule10_sound_not_null_where",
+  "witness": null,
+  "withdrawn": null
+ }
+]

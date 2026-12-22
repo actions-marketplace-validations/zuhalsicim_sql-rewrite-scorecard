@@ -1,6 +1,14 @@
 # SQL Rewrite Soundness Scorecard
 
-Under SQL three-valued logic (`TRUE`, `FALSE`, `UNKNOWN`), seven of ten common query rewrites (`NOT IN` to `NOT EXISTS`, `COUNT(col)` to `COUNT(*)`, tautology elimination, and outer-join predicate pushdown) silently alter returned rows whenever nullable columns, mismatched collations, or unmatched outer-join rows appear. `sql-rewrite-scorecard` pairs 25+ constructive Lean 4.36.0 theorems (`0 sorry`, `0 Classical.choice`) with a zero-dependency Python schema gate and GitHub Action that checks SQL queries against your DDL schema before merge.
+Which SQL rewrites are safe when a column can be `NULL`? `NOT IN` becomes `NOT EXISTS`, `COUNT(col)` becomes
+`COUNT(*)`, the query still runs, and it returns other rows without an error. Of the ten common rewrites
+here, seven are unsafe until the schema or the query meets a condition, two always hold, and one holds only
+in a `WHERE`.
+
+- **Proved.** Each of the ten is proved in Lean 4, the unsafe ones with a counterexample ([SCORECARD.md](SCORECARD.md)).
+- **Checked before merge.** A Python package without dependencies and a GitHub Action read your queries against your schema and block the unsafe ones.
+- **Tried on real engines.** Random queries on five SQL engines found wrong rows in Polars, sqlglot and DataFusion ([engines](engines/README.md)).
+- **Asked of 16 language models.** The strongest made no mistake. GPT-5.4 nano called 16 of 57 unsafe rewrites safe, and one model found an error in the answer key ([study](study/README.md)).
 
 <p align="center">
   <a href="https://zuhalsicimkaradavut.com/sql-null/">
@@ -10,17 +18,17 @@ Under SQL three-valued logic (`TRUE`, `FALSE`, `UNKNOWN`), seven of ten common q
 
 - **Interactive SQL 3VL Lab:** [https://zuhalsicimkaradavut.com/sql-null/](https://zuhalsicimkaradavut.com/sql-null/) · **10-rule table:** [SCORECARD.md](SCORECARD.md) · **Engine & optimizer audit:** [OPTIMIZER_AUDIT.md](OPTIMIZER_AUDIT.md)
 - **Install Python package:** `pip install git+https://github.com/zuhalsicim/sql-rewrite-scorecard.git`
-- **GitHub Marketplace Action:** `uses: zuhalsicim/sql-rewrite-scorecard@v0`
-- **Zenodo Archive:** [https://doi.org/10.5281/zenodo.24952532](https://doi.org/10.5281/zenodo.24952532)
+- **GitHub Marketplace Action:** `uses: zuhalsicim/sql-rewrite-scorecard@v1`
+- **Zenodo Archive:** [https://doi.org/10.5281/zenodo.24952531](https://doi.org/10.5281/zenodo.24952531)
 
 <p align="left">
   <a href="https://github.com/marketplace/actions/sql-3vl-rewrite-guard"><img src="https://img.shields.io/badge/GitHub%20Marketplace-SQL%203VL%20Rewrite%20Guard-blue?logo=github" alt="GitHub Marketplace"></a>
   <a href="https://github.com/zuhalsicim/sql-rewrite-scorecard/actions/workflows/ci.yml"><img src="https://github.com/zuhalsicim/sql-rewrite-scorecard/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://doi.org/10.5281/zenodo.24952532"><img src="https://zenodo.org/badge/DOI/10.5281/zenodo.24952532.svg" alt="DOI"></a>
+  <a href="https://doi.org/10.5281/zenodo.24952531"><img src="https://zenodo.org/badge/DOI/10.5281/zenodo.24952531.svg" alt="DOI"></a>
   <a href="SqlScorecard/AxiomsCheck.lean"><img src="https://img.shields.io/badge/Lean_4.36.0-0_sorry-1B6B73.svg" alt="Lean 4.36.0, 0 sorry"></a>
 </p>
 
-## Where Teams Use This
+## What You Can Use It For
 
 - **CI gates on hand-written and ORM-emitted SQL:** Block pull requests where `NOT IN (SELECT ...)`, `COUNT(col)`, or tautology predicates target nullable or outer-join null-extended columns, even when base DDL columns declare `NOT NULL`.
 - **Text-to-SQL and LLM query verification:** Catch generated analytical or clinical SQL queries that silently drop every row on `NOT IN (..., NULL)` or collapse `LEFT JOIN` unmatched rows into inner joins via `WHERE` filters.
@@ -55,7 +63,7 @@ Run `python examples/quickstart.py` for a self-contained walkthrough across five
 
 ```yaml
 - name: Check SQL queries under three-valued logic
-  uses: zuhalsicim/sql-rewrite-scorecard@v0
+  uses: zuhalsicim/sql-rewrite-scorecard@v1
   with:
     schema-file: db/schema.sql
     sql-file: queries/
@@ -74,6 +82,10 @@ Full tables and reproducible queries are in [OPTIMIZER_AUDIT.md](OPTIMIZER_AUDIT
 - **SQLite3 3.54.1 and DuckDB 2.0.1 match the Lean 4 Kleene 3VL theorems 10/10:** Every counterexample diverges as predicted, every gated theorem matches once its constraint holds, and Rule 6 exhibits the exact `WHERE` vs raw 3VL `SELECT` split.
 - **`sqlglot 30.38.0` preserves semantics 10/10 on the standalone rules under nullable schemas:** Its passes guard `NOT IN (SELECT ...)`, `LEFT JOIN ... WHERE`, `IN`/`NOT IN` with `NULL`, `COALESCE` arithmetic, and self-equality.
 - **Real outer-join `NOT NULL` bug found in `sqlglot 30.38.0` (8/8 boundary flips in both DuckDB and SQLite3):** When a schema declares base table columns as `NOT NULL` (`nullable=False`), `sqlglot/optimizer/annotate_types.py:555` marks those columns `meta["nonnull"] = True` without clearing that metadata on the `NULL`-producing side of `LEFT`, `RIGHT`, or `FULL OUTER JOIN`s. Downstream `simplify` passes (`remove_complements`, `absorb_and_eliminate`, `_simplify_comparison`, and `propagate_constants`) then drop `WHERE` filters or fold `NULL`-yielding expressions to `FALSE`, silently altering query output on unmatched outer-join rows across `duckdb`, `sqlite`, and `postgres` dialects. Reported upstream in [tobymao/sqlglot#9542](https://github.com/tobymao/sqlglot/issues/9542) and confirmed and fixed upstream.
+
+### Which engines get it wrong today?
+
+[engines/](engines/README.md) gives the same random questions about `NULL` to five engines and shrinks every disagreement to a few rows. DuckDB and SQLite never disagreed. Polars 2.2.0 returns wrong rows in two cases, one of them without any SQL.
 
 ## Scorecard Summary
 
@@ -106,6 +118,10 @@ Full 10-rule verdicts, counterexamples, and Lean theorem names are in [SCORECARD
 
 Outputs: `status` (`passed` or `blocked`), `passed` (`"true"` or `"false"`), `checked_count`, `blocked_count`, and `summary`.
 
+## Can a Language Model Do This?
+
+[study/](study/README.md) asks 16 models whether two queries always return the same rows, and runs every example they claim. The strongest models made no mistake. GPT-5.4 nano called 16 of 57 unsafe rewrites safe. One model proved an entry of the answer key wrong.
+
 ## Architecture, Scope, and Limits
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the subsystem diagram and extension guide.
@@ -125,6 +141,6 @@ python3 scripts/check_spdx.py
 
 ## Citation and License
 
-Citation metadata is in [CITATION.cff](CITATION.cff) (DOI: [10.5281/zenodo.24952532](https://doi.org/10.5281/zenodo.24952532)).
+Citation metadata is in [CITATION.cff](CITATION.cff) (DOI: [10.5281/zenodo.24952531](https://doi.org/10.5281/zenodo.24952531)).
 Author: Zuhal Karadavut ([zuhalsicimkaradavut.com](https://zuhalsicimkaradavut.com), ORCID [0009-0008-0228-3282](https://orcid.org/0009-0008-0228-3282)).
 Licensed under the [Apache License, Version 2.0](LICENSE); see [NOTICE](NOTICE).

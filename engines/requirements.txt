@@ -1,0 +1,5 @@
+datafusion==56.0.0
+duckdb==2.0.1
+polars==2.2.0
+pyarrow==27.0.0
+sqlglot==30.41.0

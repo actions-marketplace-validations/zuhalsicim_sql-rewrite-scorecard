@@ -1,6 +1,7 @@
 [files]
 extend-exclude = [
     "results/*.json",
+    "study/replies/",
     "lake-manifest.json",
 ]
 
