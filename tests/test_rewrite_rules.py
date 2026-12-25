@@ -97,6 +97,41 @@ class TestRewriteRules(unittest.TestCase):
             self.assertEqual(null_lit[0].lean_theorem, "rule04_unsound_nullable")
         finally:
             conn.close()
+    
+    def test_rule04_ordering_complement_pairs(self) -> None:
+        conn = multi_rule_schema_conn()
+        try:
+            # Sound on NOT NULL column m.x
+            for sql in (
+                "SELECT m.x FROM m WHERE m.x > 5 OR m.x <= 5",
+                "SELECT m.x FROM m WHERE m.x < 5 OR m.x >= 5",
+                "SELECT m.x FROM m WHERE m.x > 5 OR 5 >= m.x",
+            ):
+                res = scan_sql_text(conn, sql)
+                self.assertEqual(len(res), 1, sql)
+                self.assertTrue(res[0].allowed, sql)
+                self.assertEqual(res[0].rule, "rule04", sql)
+                self.assertEqual(res[0].lean_theorem, "", sql)
+
+            # Blocked on nullable column
+            for sql in (
+                "SELECT m.note FROM m WHERE m.note > 'a' OR m.note <= 'a'",
+                "SELECT m.note FROM m WHERE m.note < 'a' OR m.note >= 'a'",
+            ):
+                res = scan_sql_text(conn, sql)
+                self.assertEqual(len(res), 1, sql)
+                self.assertFalse(res[0].allowed, sql)
+                self.assertEqual(res[0].rule, "rule04", sql)
+                self.assertEqual(res[0].lean_theorem, "", sql)
+
+            # Normal filters with different values must NOT be reported
+            for sql in (
+                "SELECT m.x FROM m WHERE m.x > 5 OR m.x <= 4",
+                "SELECT m.x FROM m WHERE m.x < 5 OR m.x >= 6",
+            ):
+                self.assertEqual(scan_sql_text(conn, sql), [], sql)
+        finally:
+            conn.close()
 
     def test_correlated_tautologies_change_rows_after_a_left_join(self) -> None:
         conn = multi_rule_schema_conn()
@@ -197,6 +232,41 @@ class TestRewriteRules(unittest.TestCase):
 
             safe = scan_sql_text(conn, "SELECT s.id FROM s WHERE s.id NOT IN (1, 2, 3)")
             self.assertEqual(safe, [])
+        finally:
+            conn.close()
+
+    def test_rule07_nullable_list_column_can_drop_a_row(self) -> None:
+        conn = load_db([
+            "CREATE TABLE l (id INT NOT NULL, x INT NOT NULL, n INT)",
+            "INSERT INTO l VALUES (1, 1, 5), (2, 2, NULL)",
+        ])
+        try:
+            original = "SELECT id FROM l WHERE x NOT IN (7) ORDER BY id"
+            changed = "SELECT id FROM l WHERE x NOT IN (7, n) ORDER BY id"
+            self.assertEqual(fetch_rows(conn, original), [(1,), (2,)])
+            self.assertEqual(fetch_rows(conn, changed), [(1,)])
+            self.assertEqual(scan_sql_text(conn, original), [])
+            finding, = scan_sql_text(conn, changed)
+            self.assertFalse(finding.allowed)
+            self.assertEqual(finding.rule, "rule07")
+            self.assertEqual(finding.lean_theorem, "rule07_unsound_nullable")
+            self.assertIn("l.n", finding.reason)
+            self.assertNotIn("every row", finding.reason)
+        finally:
+            conn.close()
+
+    def test_rule07_list_column_respects_outer_joins(self) -> None:
+        conn = multi_rule_schema_conn()
+        try:
+            sql = "SELECT s.id FROM s {} JOIN m AS b ON s.id = b.id WHERE s.id NOT IN (7, (b.x))"
+            self.assertEqual(scan_sql_text(conn, sql.format("INNER"), rules="rule07"), [])
+            finding, = scan_sql_text(conn, sql.format("LEFT"), rules="rule07")
+            self.assertFalse(finding.allowed)
+            self.assertIn("b.x", finding.reason)
+            self.assertIn("outer join", finding.reason)
+            mixed = "SELECT m.x FROM m WHERE m.x NOT IN (m.note, NULL)"
+            literal, = scan_sql_text(conn, mixed)
+            self.assertEqual(literal.lean_theorem, "rule07_not_in_with_null_always_false")
         finally:
             conn.close()
 
@@ -316,6 +386,18 @@ class TestRewriteRules(unittest.TestCase):
             self.assertFalse(r1_coll[0].allowed)
             self.assertEqual(r1_coll[0].lean_theorem, "")
             self.assertIn("collation", r1_coll[0].reason.lower())
+            ge_nullable = scan_sql_text(conn, "SELECT m.x FROM m WHERE m.note >= m.note", rules="rule10")
+            self.assertEqual(len(ge_nullable), 1)
+            self.assertFalse(ge_nullable[0].allowed)
+            le_nullable = scan_sql_text(conn, "SELECT m.x FROM m WHERE m.note <= m.note", rules="rule10")
+            self.assertEqual(len(le_nullable), 1)
+            self.assertFalse(le_nullable[0].allowed)
+            ge_sound = scan_sql_text(conn, "SELECT m.x FROM m WHERE m.x >= m.x", rules="rule10")
+            self.assertEqual(len(ge_sound), 1)
+            self.assertTrue(ge_sound[0].allowed)
+            le_sound = scan_sql_text(conn, "SELECT m.x FROM m WHERE m.x <= m.x", rules="rule10")
+            self.assertEqual(len(le_sound), 1)
+            self.assertTrue(le_sound[0].allowed)
         finally:
             conn.close()
 
