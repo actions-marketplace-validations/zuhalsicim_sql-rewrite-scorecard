@@ -6,7 +6,7 @@ here, seven are unsafe until the schema or the query meets a condition, two alwa
 in a `WHERE`.
 
 - **Proved.** Each of the ten is proved in Lean 4, the unsafe ones with a counterexample ([SCORECARD.md](SCORECARD.md)).
-- **Checked before merge.** A Python package without dependencies and a GitHub Action read your queries against your schema and block the unsafe ones.
+- **Checked before merge.** A Python package without dependencies, a pre-commit hook and a GitHub Action read your queries against your SQLite or PostgreSQL schema and block the unsafe ones.
 - **Tried on real engines.** Random queries on five SQL engines found wrong rows in Polars, sqlglot and DataFusion ([engines](engines/README.md)).
 - **Asked of 16 language models.** The strongest made no mistake. GPT-5.4 nano called 16 of 57 unsafe rewrites safe, and one model found an error in the answer key ([study](study/README.md)).
 
@@ -27,6 +27,23 @@ in a `WHERE`.
   <a href="https://doi.org/10.5281/zenodo.24952531"><img src="https://zenodo.org/badge/DOI/10.5281/zenodo.24952531.svg" alt="DOI"></a>
   <a href="SqlScorecard/AxiomsCheck.lean"><img src="https://img.shields.io/badge/Lean_4.36.0-0_sorry-1B6B73.svg" alt="Lean 4.36.0, 0 sorry"></a>
 </p>
+
+## Try It on Your Own Queries
+
+```sh
+pip install git+https://github.com/zuhalsicim/sql-rewrite-scorecard.git
+pg_dump --schema-only mydb > schema.sql
+sql-rewrite-gate --schema schema.sql --dialect postgres --sql-file queries/
+```
+
+```text
+[BLOCK] [rule01] queries/inactive.sql:1 (customers.id NOT IN orders.customer_id): Blocked: orders.customer_id is
+nullable; NOT IN to NOT EXISTS is unsound under SQL three-valued logic. [rule01_unsound_nullable]
+```
+
+Leave out `--dialect postgres` when the schema is written for SQLite. The PostgreSQL reader was compared with PostgreSQL 19 on the public schemas of eight projects, GitLab and Discourse among them. 22,536 columns were compared and all had the same `NOT NULL`.
+
+Missing a rule or a database? [These tasks](https://github.com/zuhalsicim/sql-rewrite-scorecard/labels/good%20first%20issue) are small and need no Lean to start. [CONTRIBUTING.md](CONTRIBUTING.md) shows the first steps.
 
 ## What You Can Use It For
 
@@ -66,8 +83,22 @@ Run `python examples/quickstart.py` for a self-contained walkthrough across five
   uses: zuhalsicim/sql-rewrite-scorecard@v1
   with:
     schema-file: db/schema.sql
+    dialect: postgres
     sql-file: queries/
 ```
+
+### pre-commit
+
+```yaml
+- repo: https://github.com/zuhalsicim/sql-rewrite-scorecard
+  rev: v1.4.0
+  hooks:
+    - id: sql-rewrite-gate
+      files: ^queries/
+      args: [--schema, db/schema.sql, --dialect, postgres, --sql-file]
+```
+
+`--sql-file` comes last because pre-commit adds the changed files after it.
 
 ### Companion `v1.2.0` Verification Suites
 
@@ -111,6 +142,7 @@ Full 10-rule verdicts, counterexamples, and Lean theorem names are in [SCORECARD
 | Input | Required | Default | Description |
 | :--- | :--- | :--- | :--- |
 | `schema-file` | Yes | | Path to the SQL DDL file defining tables, columns, and `NOT NULL` constraints. |
+| `dialect` | No | `"sqlite"` | How to read the schema file: `sqlite`, or `postgres` for the output of `pg_dump --schema-only`. |
 | `sql-file` | No | `""` | Path to a `.sql` file or a directory of `.sql` files to scan. |
 | `query` | No | `""` | Inline SQL query string to scan instead of `sql-file`. |
 | `rules` | No | `"all"` | Comma-separated rule IDs (`rule01`, `rule02`, `rule04`, `rule05`, `rule07`, `rule10`) or `"all"`. |
@@ -127,7 +159,7 @@ Outputs: `status` (`passed` or `blocked`), `passed` (`"true"` or `"false"`), `ch
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the subsystem diagram and extension guide.
 
 - **What is formalized:** [SqlScorecard/ThreeValued.lean](SqlScorecard/ThreeValued.lean), [SqlScorecard/Rules.lean](SqlScorecard/Rules.lean), and [SqlScorecard/AxiomsCheck.lean](SqlScorecard/AxiomsCheck.lean) model Kleene strong three-valued logic, nullable integer relations, `IN`/`NOT IN`/`NOT EXISTS`, `COUNT`, `COALESCE`, and `LEFT OUTER JOIN` in pure constructive Lean 4.36.0.
-- **Schema gate boundaries:** `sql_rewrite_scorecard` loads SQLite-compatible DDL into an authorizer-sandboxed `:memory:` catalog. Dialect-specific DDL extensions unsupported by SQLite (such as PostgreSQL `CREATE DOMAIN` or custom procedural types) should be normalized to standard `CREATE TABLE` DDL before scanning. When a query projects through an opaque derived table, CTE expression, or arithmetic expression whose non-nullability cannot be proved from base `NOT NULL` constraints, the gate fails closed and blocks the rewrite.
+- **Schema gate boundaries:** `sql_rewrite_scorecard` loads SQLite DDL into an authorizer-sandboxed `:memory:` catalog. With `--dialect postgres` it reads the tables of a PostgreSQL schema instead and executes none of its statements. It does not know the search path, so a table name that exists in two schemas is blocked. When a query projects through an opaque derived table, CTE expression, or arithmetic expression whose non-nullability cannot be proved from base `NOT NULL` constraints, the gate fails closed and blocks the rewrite.
 
 ## Build and Verify Locally
 

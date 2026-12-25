@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Collection
+from dataclasses import replace
 from pathlib import Path
 
 from sql_rewrite_scorecard.ast_visitors import (
@@ -61,6 +62,7 @@ def _scan_block_extra_rules(
     line: int,
     stmt_sql: str,
     outer_ctes: dict[str, JoinNode] | None = None,
+    enclosing: JoinNode | None = None,
 ) -> list[QueryFinding]:
     unwrapped = unwrap_parens(tokens)
     ctes, pos, _, cte_bodies = parse_with_clauses(unwrapped, outer_ctes)
@@ -78,6 +80,7 @@ def _scan_block_extra_rules(
                 line=line,
                 stmt_sql=stmt_sql,
                 outer_ctes=body_ctes,
+                enclosing=enclosing,
             )
         )
 
@@ -96,11 +99,13 @@ def _scan_block_extra_rules(
                     line=line,
                     stmt_sql=stmt_sql,
                     outer_ctes=ctes,
+                    enclosing=enclosing,
                 )
             )
             continue
         branch_analysis = analyze_query_tokens(branch_unwrapped, ctes)
         node = branch_analysis.outer
+        scope = replace(node, enclosing=enclosing) if enclosing is not None else node
         ctx = {"source": source, "stmt_index": stmt_index, "line": line, "stmt_sql": stmt_sql}
         if "rule02" in active_rules:
             findings.extend(check_rule02_count(conn, branch_unwrapped, node, tables, columns, **ctx))
@@ -111,7 +116,7 @@ def _scan_block_extra_rules(
         )
         if "rule04" in active_rules:
             for clause in where_clauses:
-                findings.extend(check_rule04_expr(conn, clause, node, tables, columns, **ctx))
+                findings.extend(check_rule04_expr(conn, clause, scope, tables, columns, **ctx))
         if "rule05" in active_rules:
             for clause in where_clauses:
                 findings.extend(check_rule05_where(conn, clause, node, tables, columns, **ctx))
@@ -119,7 +124,7 @@ def _scan_block_extra_rules(
             findings.extend(check_rule07_not_in_null_list(conn, branch_unwrapped, node, tables, columns, **ctx))
         if "rule10" in active_rules:
             for clause in where_clauses:
-                findings.extend(check_rule10_self_equality(conn, clause, node, tables, columns, **ctx))
+                findings.extend(check_rule10_self_equality(conn, clause, scope, tables, columns, **ctx))
 
         idx = 0
         end = len(branch_unwrapped)
@@ -136,6 +141,7 @@ def _scan_block_extra_rules(
                             tables,
                             columns,
                             outer_ctes=ctes,
+                            enclosing=scope,
                             **ctx,
                         )
                     )

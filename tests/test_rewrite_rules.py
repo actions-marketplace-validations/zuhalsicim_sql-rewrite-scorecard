@@ -9,7 +9,7 @@ import unittest
 
 from schema_gate import scan_sql_text
 
-from tests._helpers import load_db, multi_rule_schema_conn
+from tests._helpers import fetch_rows, load_db, multi_rule_schema_conn
 
 
 class TestRewriteRules(unittest.TestCase):
@@ -97,6 +97,39 @@ class TestRewriteRules(unittest.TestCase):
             self.assertEqual(null_lit[0].lean_theorem, "rule04_unsound_nullable")
         finally:
             conn.close()
+
+    def test_correlated_tautologies_change_rows_after_a_left_join(self) -> None:
+        conn = multi_rule_schema_conn()
+        self.addCleanup(conn.close)
+        conn.executescript("""
+            INSERT INTO s VALUES (1, 'matched'), (2, 'unmatched');
+            INSERT INTO m VALUES (1, 5, NULL);
+            INSERT INTO r VALUES (1, NULL);
+        """)
+        query = (
+            "SELECT s.id FROM s LEFT JOIN m ON s.id = m.id "
+            "WHERE EXISTS (SELECT 1 FROM r WHERE {}) ORDER BY s.id"
+        )
+        self.assertEqual(fetch_rows(conn, query.format("TRUE")), [(1,), (2,)])
+        for rule, predicate in (("rule04", "m.x = 5 OR m.x <> 5"), ("rule10", "m.x = m.x")):
+            with self.subTest(rule=rule):
+                sql = query.format(predicate)
+                self.assertEqual(fetch_rows(conn, sql), [(1,)])
+                (finding,) = scan_sql_text(conn, sql, rules=rule)
+                self.assertFalse(finding.allowed)
+                self.assertIn("outer join", finding.reason)
+
+    def test_correlated_tautologies_use_the_nearest_alias(self) -> None:
+        conn = multi_rule_schema_conn()
+        self.addCleanup(conn.close)
+        outer = "SELECT s.id FROM s LEFT JOIN m AS rhs ON s.id = rhs.id WHERE EXISTS "
+        for rule, predicate in (("rule04", "rhs.x = 5 OR rhs.x <> 5"), ("rule10", "rhs.x = rhs.x")):
+            for source, allowed in (("m AS other", False), ("m AS rhs", True)):
+                with self.subTest(rule=rule, source=source):
+                    sql = outer + f"(SELECT 1 FROM {source} WHERE EXISTS (SELECT 1 FROM m AS local WHERE {predicate}))"
+                    (finding,) = scan_sql_text(conn, sql, rules=rule)
+                    self.assertEqual(finding.outer_column, "rhs.x")
+                    self.assertEqual(finding.allowed, allowed)
 
     def test_rule05_outer_join_where_pushdown_operators_and_exclusions(self) -> None:
         conn = multi_rule_schema_conn()

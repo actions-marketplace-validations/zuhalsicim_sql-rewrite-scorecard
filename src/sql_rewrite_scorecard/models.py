@@ -155,6 +155,7 @@ class JoinNode:
     null_extended: frozenset[SourceRef]
     # A total row of ROLLUP, CUBE or GROUPING SETS can hold NULL in these sources.
     total_row: bool = False
+    enclosing: JoinNode | None = None
 
 
 @dataclass(frozen=True)
