@@ -168,6 +168,53 @@ See [ARCHITECTURE.md](https://github.com/zuhalsicim/sql-rewrite-scorecard/blob/m
 - **What is formalized:** [SqlScorecard/ThreeValued.lean](https://github.com/zuhalsicim/sql-rewrite-scorecard/blob/main/SqlScorecard/ThreeValued.lean), [SqlScorecard/Rules.lean](https://github.com/zuhalsicim/sql-rewrite-scorecard/blob/main/SqlScorecard/Rules.lean), and [SqlScorecard/AxiomsCheck.lean](https://github.com/zuhalsicim/sql-rewrite-scorecard/blob/main/SqlScorecard/AxiomsCheck.lean) model Kleene strong three-valued logic, nullable integer relations, `IN`/`NOT IN`/`NOT EXISTS`, `COUNT`, `COALESCE`, and `LEFT OUTER JOIN` in pure constructive Lean 4.36.0.
 - **Schema gate boundaries:** `sql_rewrite_scorecard` loads SQLite DDL into an authorizer-sandboxed `:memory:` catalog. With `--dialect postgres` it reads the tables of a PostgreSQL schema instead and executes none of its statements. It does not know the search path, so a table name that exists in two schemas is blocked. When a query projects through an opaque derived table, CTE expression, or arithmetic expression whose non-nullability cannot be proved from base `NOT NULL` constraints, the gate fails closed and blocks the rewrite.
 
+## Running the Gate on a dbt Project
+
+These commands worked on Windows with dbt-core 1.12.8 and dbt-duckdb 1.12.0, using the `jaffle_shop_duckdb` example project.
+
+```sh
+dbt deps
+dbt build --profiles-dir .
+dbt compile --profiles-dir .
+```
+
+The gate needs a schema file with the `CREATE TABLE` statements for the tables behind `ref()`. Export it from the database that `dbt build` created, using this script saved as `export_schema.py`:
+
+```python
+import duckdb, sys
+from collections import defaultdict
+
+con = duckdb.connect(sys.argv[1], read_only=True)
+cols = con.sql("""
+    select table_name, column_name, data_type, is_nullable
+    from information_schema.columns
+    where table_schema = 'main'
+    order by table_name, ordinal_position
+""").fetchall()
+
+tables = defaultdict(list)
+for table, column, dtype, nullable in cols:
+    defn = f'"{column}" {dtype}'
+    if nullable == 'NO':
+        defn += ' NOT NULL'
+    tables[table].append(defn)
+
+with open("schema.sql", "w") as f:
+    for table, defs in tables.items():
+        f.write(f'CREATE TABLE "{table}" ({", ".join(defs)});\n')
+
+print("wrote", len(tables), "tables")
+```
+
+Run it on the built database, then scan the compiled models:
+
+```sh
+python export_schema.py jaffle_shop.duckdb
+sql-rewrite-gate --schema schema.sql --sql-file target/compiled/
+```
+
+The script treats views and tables alike, so the staging models are included. A hand-written schema can give different results from the real one, so export it from the database when you can.
+
 ## Build and Verify Locally
 
 ```sh
