@@ -15,7 +15,7 @@ from pathlib import Path
 from schema_gate import load_schema_connection, main
 
 from sql_rewrite_scorecard.nullability import column_collation, load_schema_catalog, notnull_flag
-from sql_rewrite_scorecard.postgres_ddl import load_postgres_schema
+from sql_rewrite_scorecard.postgres_ddl import PostgresSchema, load_postgres_schema
 from sql_rewrite_scorecard.tokens import tokenize_sql
 
 PG_DUMP = r"""
@@ -80,6 +80,53 @@ CHANGES = {
     # PostgreSQL also reports a here. The reader does not follow the index and the NOT VALID constraint.
     "CREATE TABLE t (a int); CREATE UNIQUE INDEX i ON t (a); ALTER TABLE t ADD PRIMARY KEY USING INDEX i": "",
     "CREATE TABLE t (a int); ALTER TABLE t ADD CONSTRAINT n NOT NULL a NOT VALID": "",
+    "CREATE TABLE t (a int CHECK (a IS NOT NULL), b int)": "a",
+    "CREATE TABLE t (a int, b int, CHECK (a IS NOT NULL))": "a",
+    "CREATE TABLE t (CHECK (a IS NOT NULL), a int)": "a",
+    "CREATE TABLE t (a int, CHECK ((a IS NOT NULL)))": "a",
+    "CREATE TABLE t (a int, b int, CHECK (a IS NOT NULL AND b IS NOT NULL))": "a b",
+    "CREATE TABLE t (a int, CHECK (a > 0 AND a IS NOT NULL))": "a",
+    "CREATE TABLE t (a int, CHECK (a IS NOT NULL AND a > 0))": "a",
+    "CREATE TABLE t (a int, CHECK (a > 0))": "",
+    "CREATE TABLE t (a int, CHECK (a IS NOT NULL OR a > 0))": "",
+    "CREATE TABLE t (a int, CHECK (a BETWEEN 1 AND 10))": "",
+    "CREATE TABLE t (a int, b int, CHECK (a IS NOT NULL AND b BETWEEN 1 AND 10))": "",
+    "CREATE TABLE t (a int, CHECK (CASE WHEN a IS NULL THEN false ELSE true END))": "",
+    "CREATE TABLE t (a int, CHECK (a IS NOT NULL AND CASE WHEN a > 0 THEN true END))": "",
+    "CREATE TABLE t (a int); ALTER TABLE t ADD CONSTRAINT k CHECK (a IS NOT NULL)": "a",
+    "CREATE TABLE t (a int); ALTER TABLE t ADD CHECK (a IS NOT NULL)": "a",
+    "CREATE TABLE t (a int); ALTER TABLE t ADD CONSTRAINT k CHECK (a IS NOT NULL) NOT VALID": "",
+    "CREATE TABLE t (a int, CHECK (a IS NOT NULL) NO INHERIT)": "",
+    "CREATE TABLE t (a int CHECK (a IS NOT NULL) NO INHERIT)": "",
+    "CREATE TABLE t (a int, CONSTRAINT k CHECK (a IS NOT NULL)); ALTER TABLE t DROP CONSTRAINT k": "",
+    "CREATE TABLE t (a int CHECK (a IS NOT NULL)); ALTER TABLE t DROP CONSTRAINT t_a_check": "",
+    "CREATE TABLE t (a int, CHECK (a IS NOT NULL)); ALTER TABLE t DROP CONSTRAINT t_check": "",
+    "CREATE TABLE t (a int, CONSTRAINT k CHECK (a IS NOT NULL)); "
+    "ALTER TABLE t RENAME CONSTRAINT k TO n; ALTER TABLE t DROP CONSTRAINT n": "",
+    "CREATE TABLE t (a int CHECK (a IS NOT NULL)); ALTER TABLE t RENAME a TO c; "
+    "ALTER TABLE t DROP CONSTRAINT t_a_check": "",
+    'CREATE TABLE t (y int, CHECK ("Y" IS NOT NULL))': "",
+    'CREATE TABLE t ("Y" int, CHECK ("Y" IS NOT NULL))': "Y",
+    "CREATE TABLE t (a int, b int, CHECK (a IS NOT NULL), CONSTRAINT k CHECK (b > 0)); "
+    "ALTER TABLE t DROP CONSTRAINT k": "a",
+    "CREATE TABLE t (a int, b int, CHECK (a IS NOT NULL), CONSTRAINT a_not_null_check CHECK (b > 0)); "
+    "ALTER TABLE t DROP CONSTRAINT a_not_null_check": "a",
+    "CREATE TABLE t (a int, b int, CHECK (a IS NOT NULL AND b IS NOT NULL)); "
+    "ALTER TABLE t DROP CONSTRAINT t_check": "",
+    "CREATE TABLE t (a int, b int, CHECK (a IS NOT NULL), CHECK (b IS NOT NULL)); "
+    "ALTER TABLE t DROP CONSTRAINT t_check": "b",
+    "CREATE TABLE t (a int, b int, CHECK (a IS NOT NULL), CHECK (b IS NOT NULL)); "
+    "ALTER TABLE t DROP CONSTRAINT t_check1": "a",
+    "CREATE TABLE t (a int, b int, CONSTRAINT t_check CHECK (b > 0), CHECK (a IS NOT NULL)); "
+    "ALTER TABLE t DROP CONSTRAINT t_check": "a",
+    "CREATE TABLE t (a int, b int, CONSTRAINT t_check CHECK (b > 0), CHECK (a IS NOT NULL)); "
+    "ALTER TABLE t DROP CONSTRAINT t_check1": "",
+    "CREATE TABLE t (b int, CONSTRAINT t_a_check CHECK (b > 0)); "
+    "ALTER TABLE t ADD COLUMN a int CHECK (a IS NOT NULL); ALTER TABLE t DROP CONSTRAINT t_a_check": "a",
+    "CREATE TABLE t (b int, CONSTRAINT t_a_check CHECK (b > 0)); "
+    "ALTER TABLE t ADD COLUMN a int CHECK (a IS NOT NULL); ALTER TABLE t DROP CONSTRAINT t_a_check1": "",
+    "CREATE TABLE t (a int CHECK (a IS NOT NULL) CHECK (a IS NOT NULL)); "
+    "ALTER TABLE t DROP CONSTRAINT t_a_check": "a",
 }
 
 
@@ -95,12 +142,29 @@ def not_null_columns(sql: str, table: str = "t") -> set[str] | None:
 
 class PostgresSchemaTests(unittest.TestCase):
     def test_reads_the_output_of_pg_dump(self) -> None:
-        self.assertEqual(not_null_columns(PG_DUMP, "orders"), {"id", "customer_id", "total"})
+        self.assertEqual(not_null_columns(PG_DUMP, "orders"), {"id", "customer_id", "total", "note"})
 
     def test_follows_later_statements(self) -> None:
         for sql, expected in CHANGES.items():
             with self.subTest(sql):
                 self.assertEqual(not_null_columns(sql), set(expected.split()))
+
+    def test_quoted_paren_names_are_not_parentheses(self) -> None:
+        schema = PostgresSchema()
+        schema.read(
+            'CREATE TABLE t ("(" int CHECK ("(" IS NOT NULL), ")" int, CHECK (")" IS NOT NULL))'
+        )
+        table = schema.tables[None, "t"]
+        not_null = {name for name, column in table.columns.items() if column.not_null}
+        self.assertEqual(not_null, {"(", ")"})
+        schema.read("ALTER TABLE t DROP CONSTRAINT t_check")
+        not_null = {name for name, column in table.columns.items() if column.not_null}
+        self.assertEqual(not_null, {"("})
+        schema = PostgresSchema()
+        schema.read('CREATE TABLE t ("(" int, ")" int, CHECK ("(" IS NOT NULL AND ")" IS NOT NULL))')
+        table = schema.tables[None, "t"]
+        not_null = {name for name, column in table.columns.items() if column.not_null}
+        self.assertEqual(not_null, {"(", ")"})
 
     def test_leaves_out_tables_it_cannot_be_sure_about(self) -> None:
         for sql in (
