@@ -24,8 +24,8 @@ in a `WHERE`.
 - **Asked of 16 language models.** The strongest made no mistake. GPT-5.4 nano called 16 of 57 unsafe rewrites safe, and one model found an error in the answer key ([study](https://github.com/zuhalsicim/sql-rewrite-scorecard/blob/main/study/README.md)).
 
 <p align="center">
-  <a href="https://zuhalsicimkaradavut.com/sql-null/">
-    <img src="https://raw.githubusercontent.com/zuhalsicim/sql-rewrite-scorecard/main/assets/overview.svg" alt="sql-rewrite-scorecard overview diagram" width="100%">
+  <a href="https://zuhalsicimkaradavut.com/sql-rewrite-scorecard/">
+    <img src="https://raw.githubusercontent.com/zuhalsicim/sql-rewrite-scorecard/main/assets/playground-live.png" alt="Live browser checker flagging an unsafe NOT IN rewrite on a nullable column with Lean 4 proof rule01_unsound_nullable" width="100%">
   </a>
 </p>
 
@@ -51,6 +51,18 @@ nullable; NOT IN to NOT EXISTS is unsound under SQL three-valued logic. [rule01_
 Leave out `--dialect postgres` when the schema is written for SQLite. The PostgreSQL reader was compared with PostgreSQL 19 on the public schemas of eight projects, GitLab and Discourse among them. 22,536 columns were compared and all had the same `NOT NULL`.
 
 Missing a rule or a database? [These tasks](https://github.com/zuhalsicim/sql-rewrite-scorecard/labels/good%20first%20issue) are small and need no Lean to start. [CONTRIBUTING.md](https://github.com/zuhalsicim/sql-rewrite-scorecard/blob/main/CONTRIBUTING.md) shows the first steps.
+
+### With Django
+
+[`examples/django_queries.py`](https://github.com/zuhalsicim/sql-rewrite-scorecard/blob/main/examples/django_queries.py) runs sample Django ORM queries, exports the SQLite schema without `sqlite_sequence`, and saves `connection.queries` to a folder:
+
+```sh
+pip install django
+python examples/django_queries.py --out django_out
+python schema_gate.py --schema django_out/schema.sql --sql-file django_out/queries.sql
+```
+
+All three queries are blocked: `exclude(id__in=Order.objects.values("customer"))` and `exclude(id__in=Order.objects.filter(customer__isnull=False).values("customer"))` are blocked by `rule01` because `customer_id` is nullable in the DDL (the gate does not read `IS NOT NULL` filters yet), and `aggregate(Count("coupon_code"))` is blocked by `rule02` because `coupon_code` is nullable.
 
 ## What You Can Use It For
 
@@ -137,7 +149,7 @@ Full 10-rule verdicts, counterexamples, and Lean theorem names are in [SCORECARD
 
 | Rule ID | SQL Pattern Checked | Blocked Condition | Lean Theorems |
 | :--- | :--- | :--- | :--- |
-| `rule01` | `x NOT IN (SELECT y FROM R)` | Either column is nullable, null-extended by an outer join, `NULL` in a total row of `ROLLUP`, `CUBE` or `GROUPING SETS`, or has a mismatched collation. | `rule01_unsound_nullable`, `rule01_unsound_outer_null`, `rule01_sound_not_null` |
+| `rule01` | `x NOT IN (SELECT y FROM R)` and `NOT (x IN (SELECT y FROM R) AND x IS NOT NULL)` | Either column is nullable (`x` is allowed to be nullable in the guarded `NOT (x IN (...) AND x IS NOT NULL)` form), null-extended by an outer join, `NULL` in a total row of `ROLLUP`, `CUBE` or `GROUPING SETS`, or has a mismatched collation. | `rule01_unsound_nullable`, `rule01_unsound_outer_null`, `rule01_sound_not_null`, `rule01_sound_guarded` |
 | `rule02` | `COUNT(col)` vs `COUNT(*)` | Column is nullable, null-extended by an outer join, `NULL`, or an unverified expression. | `rule02_unsound_nullable`, `rule02_sound_not_null` |
 | `rule04` | `WHERE x = c OR x <> c` (or `!=`) | Either operand is nullable, null-extended by an outer join, `NULL`, or swapped with mismatched collations. | `rule04_unsound_nullable`, `rule04_sound_not_null` |
 | `rule05` | `OUTER JOIN ... WHERE r.col <op> ...` | `WHERE` filters a null-producing outer-join column with `=`, `<>`, `!=`, `<`, `<=`, `>`, `>=`, `IN`, `LIKE`, or `BETWEEN` (excluding `IS NULL` and `IS NOT NULL`). | `rule05_unsound_outer_join` |
@@ -167,6 +179,53 @@ See [ARCHITECTURE.md](https://github.com/zuhalsicim/sql-rewrite-scorecard/blob/m
 
 - **What is formalized:** [SqlScorecard/ThreeValued.lean](https://github.com/zuhalsicim/sql-rewrite-scorecard/blob/main/SqlScorecard/ThreeValued.lean), [SqlScorecard/Rules.lean](https://github.com/zuhalsicim/sql-rewrite-scorecard/blob/main/SqlScorecard/Rules.lean), and [SqlScorecard/AxiomsCheck.lean](https://github.com/zuhalsicim/sql-rewrite-scorecard/blob/main/SqlScorecard/AxiomsCheck.lean) model Kleene strong three-valued logic, nullable integer relations, `IN`/`NOT IN`/`NOT EXISTS`, `COUNT`, `COALESCE`, and `LEFT OUTER JOIN` in pure constructive Lean 4.36.0.
 - **Schema gate boundaries:** `sql_rewrite_scorecard` loads SQLite DDL into an authorizer-sandboxed `:memory:` catalog. With `--dialect postgres` it reads the tables of a PostgreSQL schema instead and executes none of its statements. It does not know the search path, so a table name that exists in two schemas is blocked. When a query projects through an opaque derived table, CTE expression, or arithmetic expression whose non-nullability cannot be proved from base `NOT NULL` constraints, the gate fails closed and blocks the rewrite.
+
+## Running the Gate on a dbt Project
+
+These commands worked on Windows with dbt-core 1.12.8 and dbt-duckdb 1.12.0, using the `jaffle_shop_duckdb` example project.
+
+```sh
+dbt deps
+dbt build --profiles-dir .
+dbt compile --profiles-dir .
+```
+
+The gate needs a schema file with the `CREATE TABLE` statements for the tables behind `ref()`. Export it from the database that `dbt build` created, using this script saved as `export_schema.py`:
+
+```python
+import duckdb, sys
+from collections import defaultdict
+
+con = duckdb.connect(sys.argv[1], read_only=True)
+cols = con.sql("""
+    select table_name, column_name, data_type, is_nullable
+    from information_schema.columns
+    where table_schema = 'main'
+    order by table_name, ordinal_position
+""").fetchall()
+
+tables = defaultdict(list)
+for table, column, dtype, nullable in cols:
+    defn = f'"{column}" {dtype}'
+    if nullable == 'NO':
+        defn += ' NOT NULL'
+    tables[table].append(defn)
+
+with open("schema.sql", "w") as f:
+    for table, defs in tables.items():
+        f.write(f'CREATE TABLE "{table}" ({", ".join(defs)});\n')
+
+print("wrote", len(tables), "tables")
+```
+
+Run it on the built database, then scan the compiled models:
+
+```sh
+python export_schema.py jaffle_shop.duckdb
+sql-rewrite-gate --schema schema.sql --sql-file target/compiled/
+```
+
+The script treats views and tables alike, so the staging models are included. A hand-written schema can give different results from the real one, so export it from the database when you can.
 
 ## Build and Verify Locally
 

@@ -22,6 +22,7 @@ from sql_rewrite_scorecard.tokens import (
     split_sql_statements,
     split_top_level_commas,
     tokenize_sql,
+    unwrap_parens,
 )
 
 # Text that the shared tokenizer would misread: psql commands, COPY data, $$ bodies and E'' strings.
@@ -56,7 +57,8 @@ class Table:
     schema: str | None
     name: str
     columns: dict[str, Column] = field(default_factory=dict)
-    not_null_names: dict[str, str | None] = field(default_factory=dict)  # constraint -> column, if known
+    not_null_names: dict[str, set[str] | None] = field(default_factory=dict)  # constraint -> columns
+    constraint_names: set[str] = field(default_factory=set)  # every constraint name the table has
     children: list[Table] = field(default_factory=list)  # partitions included
     readable: bool = True
 
@@ -64,7 +66,12 @@ class Table:
         if key in self.columns:
             self.columns[key].not_null = True
             if constraint is not None:
-                self.not_null_names[constraint] = key
+                self.constraint_names.add(constraint)
+                recorded = self.not_null_names.get(constraint)
+                if isinstance(recorded, set):
+                    recorded.add(key)
+                else:
+                    self.not_null_names[constraint] = {key}
 
     def family(self) -> list[Table]:
         """Return this table and everything that inherits from it."""
@@ -137,6 +144,41 @@ def _read_collation(tokens: list[Token]) -> str | None:
             return None if name.lower() in BYTEWISE_COLLATIONS else name
     # The citext extension compares without regard to case.
     return "NOCASE" if any(is_word(tokens, idx, "CITEXT") for idx in range(min(3, len(tokens)))) else None
+
+
+def _check_forbids_null(tokens: list[Token]) -> set[str]:
+    """Return the columns a CHECK expression forbids to be NULL, such as y in y IS NOT NULL.
+
+    Only a plain name IS NOT NULL counts, alone or joined by AND at the top level, so
+    CHECK (y > 0) and CHECK (y IS NOT NULL OR y > 0) forbid nothing here. A top-level
+    BETWEEN or CASE is left alone too, because its ANDs do not join conjuncts.
+    """
+    tokens = unwrap_parens(tokens)
+    conjuncts: list[list[Token]] = []
+    depth = 0
+    start = 0
+    for idx, token in enumerate(tokens):
+        if token == ("PUNCT", "("):
+            depth += 1
+        elif token == ("PUNCT", ")"):
+            depth -= 1
+        elif depth == 0 and is_word(tokens, idx, "OR", "BETWEEN", "CASE"):
+            return set()
+        elif depth == 0 and is_word(tokens, idx, "AND"):
+            conjuncts.append(tokens[start:idx])
+            start = idx + 1
+    conjuncts.append(tokens[start:])
+    if len(conjuncts) > 1:
+        return set().union(*(_check_forbids_null(part) for part in conjuncts))
+    if (
+        len(tokens) == 4
+        and _is_name(tokens, 0)
+        and is_word(tokens, 1, "IS")
+        and is_word(tokens, 2, "NOT")
+        and is_word(tokens, 3, "NULL")
+    ):
+        return {_name(tokens[0])}
+    return set()
 
 
 class PostgresSchema:
@@ -270,10 +312,15 @@ class PostgresSchema:
             table.set_not_null(key)
         depth = 0
         for idx in range(len(rest)):
-            if is_punct(rest, idx, "("):
+            if rest[idx] == ("PUNCT", "("):
                 depth += 1
-            elif is_punct(rest, idx, ")"):
+            elif rest[idx] == ("PUNCT", ")"):
                 depth -= 1
+            elif depth == 0 and is_word(rest, idx, "CONSTRAINT") and _is_name(rest, idx + 1):
+                table.constraint_names.add(_name(rest[idx + 1]))
+            elif depth == 0 and is_word(rest, idx, "CHECK"):
+                named = idx >= 2 and is_word(rest, idx - 2, "CONSTRAINT") and _is_name(rest, idx - 1)
+                self._read_check(table, rest, idx, _name(rest[idx - 1]) if named else None, key)
             elif depth == 0 and (
                 (is_word(rest, idx, "NOT") and is_word(rest, idx + 1, "NULL") and not is_word(rest, idx + 2, "NO"))
                 or (is_word(rest, idx, "PRIMARY") and is_word(rest, idx + 1, "KEY"))
@@ -287,13 +334,50 @@ class PostgresSchema:
         if is_word(tokens, 0, "CONSTRAINT") and _is_name(tokens, 1):
             constraint = _name(tokens[1])
             tokens = tokens[2:]
-        if is_word(tokens, 0, "PRIMARY") and is_punct(tokens, 2, "("):
+        if constraint is not None:
+            table.constraint_names.add(constraint)
+        if is_word(tokens, 0, "CHECK"):
+            self._read_check(table, tokens, 0, constraint)
+        elif is_word(tokens, 0, "PRIMARY") and is_punct(tokens, 2, "("):
             for item in split_top_level_commas(tokens[3 : find_matching_paren(tokens, 2)]):
                 table.set_not_null(_name(item[0]))
         elif is_word(tokens, 0, "NOT") and is_word(tokens, 1, "NULL") and _is_name(tokens, 2):
             # NOT VALID leaves old rows unchecked and NO INHERIT leaves out the inheriting tables.
             if len(tokens) == 3:
                 table.set_not_null(_name(tokens[2]), constraint)
+
+    def _read_check(
+        self, table: Table, tokens: list[Token], idx: int, constraint: str | None, column: str | None = None
+    ) -> None:
+        """Read CHECK (expr) at idx and mark the columns expr forbids to be NULL.
+
+        An unnamed check gets the name PostgreSQL gives it, t_y_check on a column and
+        t_check on a table, with a number added while the name is taken, so that a later
+        DROP CONSTRAINT t_check takes the right one away. NOT VALID leaves old rows
+        unchecked and NO INHERIT leaves out the inheriting tables, so neither counts.
+        """
+        if idx + 1 >= len(tokens) or tokens[idx + 1] != ("PUNCT", "("):
+            return
+        close = find_matching_paren(tokens, idx + 1)
+        rest = tokens[close + 1 :]
+        ignored = False
+        while len(rest) >= 2 and (
+            (is_word(rest, 0, "NOT") and is_word(rest, 1, "VALID"))
+            or (is_word(rest, 0, "NO") and is_word(rest, 1, "INHERIT"))
+        ):
+            ignored = True
+            rest = rest[2:]
+        if constraint is None:
+            base = f"{table.name}_{column}_check" if column is not None else f"{table.name}_check"
+            constraint = base
+            suffix = 1
+            while constraint in table.constraint_names:
+                constraint = f"{base}{suffix}"
+                suffix += 1
+        table.constraint_names.add(constraint)
+        if not ignored:
+            for key in _check_forbids_null(tokens[idx + 2 : close]):
+                table.set_not_null(key, constraint)
 
     def _alter_table(self, tokens: list[Token], idx: int) -> None:
         idx = _skip(tokens, _skip(tokens, idx, "IF", "EXISTS"), "ONLY")
@@ -358,11 +442,23 @@ class PostgresSchema:
                 if key is None or name == key:
                     column.not_null = False
 
-    def _drop_constraint(self, table: Table, family: list[Table], constraint: str) -> None:
+    def _drop_constraint(self, _table: Table, family: list[Table], constraint: str) -> None:
         # Since version 18 NOT NULL has a generated name such as orders_id_not_null. It can be shortened
         # and it survives a rename, so it does not tell the column.
-        if constraint in table.not_null_names or "not_null" in constraint:
-            self._allow_null(family, table.not_null_names.pop(constraint, None))
+        known = any(constraint in member.constraint_names or constraint in member.not_null_names for member in family)
+        unknown = any(member.not_null_names.get(constraint, True) is None for member in family)
+        recorded: set[str] = set()
+        for member in family:
+            member.constraint_names.discard(constraint)
+            columns = member.not_null_names.pop(constraint, None)
+            if columns:
+                recorded.update(columns)
+        if recorded:
+            still = {key for member in family for cols in member.not_null_names.values() if cols for key in cols}
+            for key in recorded - still:
+                self._allow_null(family, key)
+        elif unknown or (not known and "not_null" in constraint):
+            self._allow_null(family, None)
 
     def _rename(self, table: Table, family: list[Table], action: list[Token]) -> None:
         if is_word(action, 0, "TO"):
@@ -373,12 +469,22 @@ class PostgresSchema:
         old, new = _name(action[0]), _name(action[2])
         for member in family:
             names = member.not_null_names
-            if constraint and (old in names or "not_null" in old):
-                names[new] = names.pop(old, None)
-            elif not constraint and old in member.columns:
+            if constraint:
+                known = old in member.constraint_names or old in names
+                if old in member.constraint_names:
+                    member.constraint_names.discard(old)
+                    member.constraint_names.add(new)
+                if old in names:
+                    names[new] = names.pop(old)
+                elif not known and "not_null" in old:
+                    names[new] = None
+            elif old in member.columns:
                 member.columns[new] = member.columns.pop(old)
                 member.columns[new].name = new
-                member.not_null_names = {name: new if key == old else key for name, key in names.items()}
+                member.not_null_names = {
+                    name: ({new if key == old else key for key in cols} if cols else cols)
+                    for name, cols in names.items()
+                }
 
 
 def _quote(name: str) -> str:
