@@ -111,8 +111,7 @@ CHANGES = {
     "ALTER TABLE t DROP CONSTRAINT k": "a",
     "CREATE TABLE t (a int, b int, CHECK (a IS NOT NULL), CONSTRAINT a_not_null_check CHECK (b > 0)); "
     "ALTER TABLE t DROP CONSTRAINT a_not_null_check": "a",
-    "CREATE TABLE t (a int, b int, CHECK (a IS NOT NULL AND b IS NOT NULL)); "
-    "ALTER TABLE t DROP CONSTRAINT t_check": "",
+    "CREATE TABLE t (a int, b int, CHECK (a IS NOT NULL AND b IS NOT NULL)); ALTER TABLE t DROP CONSTRAINT t_check": "",
     "CREATE TABLE t (a int, b int, CHECK (a IS NOT NULL), CHECK (b IS NOT NULL)); "
     "ALTER TABLE t DROP CONSTRAINT t_check": "b",
     "CREATE TABLE t (a int, b int, CHECK (a IS NOT NULL), CHECK (b IS NOT NULL)); "
@@ -151,9 +150,7 @@ class PostgresSchemaTests(unittest.TestCase):
 
     def test_quoted_paren_names_are_not_parentheses(self) -> None:
         schema = PostgresSchema()
-        schema.read(
-            'CREATE TABLE t ("(" int CHECK ("(" IS NOT NULL), ")" int, CHECK (")" IS NOT NULL))'
-        )
+        schema.read('CREATE TABLE t ("(" int CHECK ("(" IS NOT NULL), ")" int, CHECK (")" IS NOT NULL))')
         table = schema.tables[None, "t"]
         not_null = {name for name, column in table.columns.items() if column.not_null}
         self.assertEqual(not_null, {"(", ")"})
