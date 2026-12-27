@@ -14,7 +14,10 @@ SUPPORTED_RULES: tuple[str, ...] = (
     "rule04",
     "rule05",
     "rule07",
+    "rule09",
     "rule10",
+    "rule12",
+    "rule13",
 )
 SUPPORTED_RULE_SET: frozenset[str] = frozenset(SUPPORTED_RULES)
 
@@ -22,6 +25,9 @@ Token = tuple[str, str]
 # (table, name). A CTE or derived table has no table, and the tables inside it have no name.
 SourceRef = tuple[str | None, str | None]
 ColumnRef = tuple[str | None, str]
+# Stands in for a subquery column that is a number or a string, such as SELECT 1.
+CONSTANT = "<constant>"
+COUNT_STAR = "COUNT(*)"
 
 
 def parse_rules(rules_spec: str) -> frozenset[str]:
@@ -73,6 +79,7 @@ class QueryFinding:
     query: str
     rule: str = "rule01"
     lean_theorem: str = ""
+    display_operator: str = "="
 
     def display_expression(self) -> str:
         if self.rule in ("rule01", "rule07"):
@@ -84,7 +91,11 @@ class QueryFinding:
         if self.rule == "rule05":
             return f"WHERE {self.outer_column} {self.inner_column}"
         if self.rule == "rule10":
-            return f"{self.outer_column} = {self.inner_column}"
+            return f"{self.outer_column} {self.display_operator} {self.inner_column}"
+        if self.rule == "rule12":
+            return f"AVG({self.outer_column})"
+        if self.rule == "rule13":
+            return f"ORDER BY {self.outer_column} ASC LIMIT 1"
         return f"{self.outer_column} {self.inner_column}".strip()
 
     def to_dict(self) -> dict[str, object]:
@@ -157,6 +168,10 @@ class JoinNode:
     # A total row of ROLLUP, CUBE or GROUPING SETS can hold NULL in these sources.
     total_row: bool = False
     enclosing: JoinNode | None = None
+    # Columns that top-level WHERE conjunctions guarantee are not NULL (no top-level OR).
+    where_not_null: tuple[ColumnRef, ...] = ()
+    # Set when this query is exactly SELECT * FROM one table: that table's name.
+    passthrough: str | None = None
 
 
 @dataclass(frozen=True)
@@ -169,7 +184,7 @@ class QueryAnalysis:
 class NotInSite:
     outer_node: JoinNode
     lhs_ref: ColumnRef | None
-    inner_branches: tuple[tuple[JoinNode, ColumnRef | None], ...]
+    inner_branches: tuple[tuple[JoinNode, ColumnRef | str | None], ...]
     # The queries around this one, innermost first.
     enclosing: tuple[JoinNode, ...] = ()
     # NOT (x IN (...) AND x IS NOT NULL): a NULL x cannot change the result.

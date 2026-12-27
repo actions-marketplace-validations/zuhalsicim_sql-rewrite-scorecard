@@ -91,7 +91,6 @@ class TestRule1PrefixNot(unittest.TestCase):
             'NOT EXISTS (SELECT 1 FROM r WHERE y IN (SELECT x FROM m))',
             "'NOT x IN (SELECT y FROM r)' = 'text'",
             'NOT x IN (1, 2)',
-            'x <> ALL (SELECT y FROM r)',
         ):
             with self.subTest(pred=pred):
                 self.assertEqual(scan_sql_text(self.conn, f'SELECT x FROM l WHERE {pred}', rules='rule01'), [])

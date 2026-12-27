@@ -219,3 +219,22 @@ class PostgresSchemaTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_generated_always_stored_preserves_not_null() -> None:
+    sql = """
+    CREATE TABLE users (
+        first_name text NOT NULL,
+        last_name text NOT NULL,
+        full_name text GENERATED ALWAYS AS (first_name || ' ' || last_name) STORED NOT NULL,
+        nickname text GENERATED ALWAYS AS (lower(first_name)) STORED
+    );
+    """
+    conn = sqlite3.connect(":memory:")
+    try:
+        load_postgres_schema(conn, sql)
+        cols = {row[1]: bool(row[3]) for row in conn.execute("PRAGMA table_info(users)")}
+        assert cols["full_name"] is True
+        assert cols["nickname"] is False
+    finally:
+        conn.close()

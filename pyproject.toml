@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sql-rewrite-scorecard"
-version = "1.4.1"
-description = "Finds SQL rewrites that change rows when a column is NULL, such as NOT IN to NOT EXISTS. Reads SQLite and PostgreSQL schemas. Rules proved in Lean 4."
+version = "1.5.0"
+description = "Finds SQL rewrites that change rows when a column is NULL, such as NOT IN to NOT EXISTS. Reads SQLite, PostgreSQL, and MySQL/MariaDB schemas. Rules proved in Lean 4."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "Apache-2.0" }
@@ -53,6 +53,7 @@ dev = [
 Homepage = "https://zuhalsicimkaradavut.com/sql-null/"
 Repository = "https://github.com/zuhalsicim/sql-rewrite-scorecard"
 Issues = "https://github.com/zuhalsicim/sql-rewrite-scorecard/issues"
+Changelog = "https://github.com/zuhalsicim/sql-rewrite-scorecard/releases"
 ORCID = "https://orcid.org/0009-0008-0228-3282"
 Playground = "https://zuhalsicimkaradavut.com/sql-rewrite-scorecard/"
 

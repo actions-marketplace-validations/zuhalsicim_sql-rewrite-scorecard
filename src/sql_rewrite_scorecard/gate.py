@@ -35,9 +35,12 @@ from sql_rewrite_scorecard.rewrite_rules import (
     check_rule05_where,
     check_rule07_not_in_null_list,
     check_rule10_self_equality,
+    check_rule12_avg,
     evaluate_not_in_site,
     rule01_theorem,
 )
+from sql_rewrite_scorecard.rule09_coalesce import check_rule09_coalesce_add
+from sql_rewrite_scorecard.rule13_min_limit import check_rule13_min_limit
 from sql_rewrite_scorecard.tokens import (
     extract_clause_slices,
     find_matching_paren,
@@ -122,9 +125,15 @@ def _scan_block_extra_rules(
                 findings.extend(check_rule05_where(conn, clause, node, tables, columns, **ctx))
         if "rule07" in active_rules:
             findings.extend(check_rule07_not_in_null_list(conn, branch_unwrapped, node, tables, columns, **ctx))
+        if "rule09" in active_rules:
+            findings.extend(check_rule09_coalesce_add(conn, branch_unwrapped, node, tables, columns, **ctx))
         if "rule10" in active_rules:
             for clause in where_clauses:
                 findings.extend(check_rule10_self_equality(conn, clause, scope, tables, columns, **ctx))
+        if "rule12" in active_rules:
+            findings.extend(check_rule12_avg(conn, branch_unwrapped, node, tables, columns, **ctx))
+        if "rule13" in active_rules:
+            findings.extend(check_rule13_min_limit(conn, branch_unwrapped, node, tables, columns, **ctx))
 
         idx = 0
         end = len(branch_unwrapped)

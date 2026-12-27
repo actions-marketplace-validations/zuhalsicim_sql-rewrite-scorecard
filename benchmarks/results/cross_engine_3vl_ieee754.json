@@ -1,0 +1,1639 @@
+{
+  "metadata": {
+    "timestamp_utc": "2026-12-27T13:37:26.295897+00:00",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "python": "3.12.10",
+    "versions": {
+      "sqlite3": "3.49.1",
+      "duckdb": "2.0.1",
+      "polars": "2.2.0",
+      "datafusion": "56.0.0",
+      "sqlglot": "30.41.0"
+    }
+  },
+  "three_valued_logic_rules": {
+    "summary": {
+      "total_rules": 10,
+      "expected_sound_count": 3,
+      "expected_unsound_count": 7,
+      "per_engine_oracle_agreement": {
+        "sqlite3": {
+          "supported_rules": 10,
+          "agreed_with_oracle": 10
+        },
+        "duckdb": {
+          "supported_rules": 10,
+          "agreed_with_oracle": 10
+        },
+        "polars": {
+          "supported_rules": 10,
+          "agreed_with_oracle": 10
+        },
+        "datafusion": {
+          "supported_rules": 10,
+          "agreed_with_oracle": 10
+        }
+      }
+    },
+    "rules": [
+      {
+        "rule_id": "R01_not_in_null_trap",
+        "category": "subquery_null",
+        "expected_sound_3vl": false,
+        "description": "NOT IN (subquery with NULL) returns empty set; NOT EXISTS does not.",
+        "original_sql": "SELECT id FROM t WHERE a NOT IN (SELECT x FROM r) ORDER BY id",
+        "rewritten_sql": "SELECT id FROM t WHERE NOT EXISTS (SELECT 1 FROM r WHERE r.x = t.a) ORDER BY id",
+        "engines": {
+          "sqlite3": {
+            "supported": true,
+            "equivalent": false,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 0,
+            "rewritten_rows": 6,
+            "original_sample": [],
+            "rewritten_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                7
+              ]
+            ]
+          },
+          "duckdb": {
+            "supported": true,
+            "equivalent": false,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 0,
+            "rewritten_rows": 6,
+            "original_sample": [],
+            "rewritten_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                7
+              ]
+            ]
+          },
+          "polars": {
+            "supported": true,
+            "equivalent": false,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 0,
+            "rewritten_rows": 6,
+            "original_sample": [],
+            "rewritten_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                7
+              ]
+            ]
+          },
+          "datafusion": {
+            "supported": true,
+            "equivalent": false,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 0,
+            "rewritten_rows": 6,
+            "original_sample": [],
+            "rewritten_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                7
+              ]
+            ]
+          }
+        },
+        "sqlglot_optimizer_check": {
+          "optimized_sql": "SELECT \"t\".\"id\" AS \"id\" FROM \"t\" AS \"t\" WHERE NOT \"t\".\"a\" IN (SELECT \"r\".\"x\" AS \"x\" FROM \"r\" AS \"r\") ORDER BY \"id\"",
+          "preserves_duckdb_3vl": true
+        }
+      },
+      {
+        "rule_id": "R02_eq_self_reflexivity",
+        "category": "predicate_simplification",
+        "expected_sound_3vl": false,
+        "description": "a = a is UNKNOWN (dropped) when a IS NULL; removing it keeps NULL rows.",
+        "original_sql": "SELECT id FROM t WHERE a = a ORDER BY id",
+        "rewritten_sql": "SELECT id FROM t ORDER BY id",
+        "engines": {
+          "sqlite3": {
+            "supported": true,
+            "equivalent": false,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 6,
+            "rewritten_rows": 9,
+            "original_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                4
+              ]
+            ],
+            "rewritten_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                4
+              ]
+            ]
+          },
+          "duckdb": {
+            "supported": true,
+            "equivalent": false,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 6,
+            "rewritten_rows": 9,
+            "original_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                4
+              ]
+            ],
+            "rewritten_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                4
+              ]
+            ]
+          },
+          "polars": {
+            "supported": true,
+            "equivalent": false,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 6,
+            "rewritten_rows": 9,
+            "original_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                4
+              ]
+            ],
+            "rewritten_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                4
+              ]
+            ]
+          },
+          "datafusion": {
+            "supported": true,
+            "equivalent": false,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 6,
+            "rewritten_rows": 9,
+            "original_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                4
+              ]
+            ],
+            "rewritten_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                4
+              ]
+            ]
+          }
+        },
+        "sqlglot_optimizer_check": {
+          "optimized_sql": "SELECT \"t\".\"id\" AS \"id\" FROM \"t\" AS \"t\" WHERE \"t\".\"a\" = \"t\".\"a\" ORDER BY \"id\"",
+          "preserves_duckdb_3vl": true
+        }
+      },
+      {
+        "rule_id": "R03_excluded_middle_or",
+        "category": "predicate_simplification",
+        "expected_sound_3vl": false,
+        "description": "a = 1 OR a <> 1 is UNKNOWN when a IS NULL; tautology elimination is unsound.",
+        "original_sql": "SELECT id FROM t WHERE a = 1 OR a <> 1 ORDER BY id",
+        "rewritten_sql": "SELECT id FROM t ORDER BY id",
+        "engines": {
+          "sqlite3": {
+            "supported": true,
+            "equivalent": false,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 6,
+            "rewritten_rows": 9,
+            "original_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                4
+              ]
+            ],
+            "rewritten_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                4
+              ]
+            ]
+          },
+          "duckdb": {
+            "supported": true,
+            "equivalent": false,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 6,
+            "rewritten_rows": 9,
+            "original_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                4
+              ]
+            ],
+            "rewritten_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                4
+              ]
+            ]
+          },
+          "polars": {
+            "supported": true,
+            "equivalent": false,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 6,
+            "rewritten_rows": 9,
+            "original_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                4
+              ]
+            ],
+            "rewritten_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                4
+              ]
+            ]
+          },
+          "datafusion": {
+            "supported": true,
+            "equivalent": false,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 6,
+            "rewritten_rows": 9,
+            "original_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                4
+              ]
+            ],
+            "rewritten_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                4
+              ]
+            ]
+          }
+        },
+        "sqlglot_optimizer_check": {
+          "optimized_sql": "SELECT \"t\".\"id\" AS \"id\" FROM \"t\" AS \"t\" WHERE \"t\".\"a\" <> 1 OR \"t\".\"a\" = 1 ORDER BY \"id\"",
+          "preserves_duckdb_3vl": true
+        }
+      },
+      {
+        "rule_id": "R04_count_star_vs_count_col",
+        "category": "aggregation_null",
+        "expected_sound_3vl": false,
+        "description": "COUNT(*) counts NULL rows while COUNT(a) skips NULLs.",
+        "original_sql": "SELECT COUNT(*) AS c FROM t",
+        "rewritten_sql": "SELECT COUNT(a) AS c FROM t",
+        "engines": {
+          "sqlite3": {
+            "supported": true,
+            "equivalent": false,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 1,
+            "rewritten_rows": 1,
+            "original_sample": [
+              [
+                9
+              ]
+            ],
+            "rewritten_sample": [
+              [
+                6
+              ]
+            ]
+          },
+          "duckdb": {
+            "supported": true,
+            "equivalent": false,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 1,
+            "rewritten_rows": 1,
+            "original_sample": [
+              [
+                9
+              ]
+            ],
+            "rewritten_sample": [
+              [
+                6
+              ]
+            ]
+          },
+          "polars": {
+            "supported": true,
+            "equivalent": false,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 1,
+            "rewritten_rows": 1,
+            "original_sample": [
+              [
+                9
+              ]
+            ],
+            "rewritten_sample": [
+              [
+                6
+              ]
+            ]
+          },
+          "datafusion": {
+            "supported": true,
+            "equivalent": false,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 1,
+            "rewritten_rows": 1,
+            "original_sample": [
+              [
+                9
+              ]
+            ],
+            "rewritten_sample": [
+              [
+                6
+              ]
+            ]
+          }
+        },
+        "sqlglot_optimizer_check": {
+          "optimized_sql": "SELECT COUNT(*) AS \"c\" FROM \"t\" AS \"t\"",
+          "preserves_duckdb_3vl": true
+        }
+      },
+      {
+        "rule_id": "R05_sum_all_null_vs_coalesce",
+        "category": "aggregation_null",
+        "expected_sound_3vl": false,
+        "description": "SUM(a) over an all-NULL filter returns NULL, not 0.",
+        "original_sql": "SELECT SUM(a) AS s FROM t WHERE a IS NULL",
+        "rewritten_sql": "SELECT COALESCE(SUM(a), 0) AS s FROM t WHERE a IS NULL",
+        "engines": {
+          "sqlite3": {
+            "supported": true,
+            "equivalent": false,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 1,
+            "rewritten_rows": 1,
+            "original_sample": [
+              [
+                null
+              ]
+            ],
+            "rewritten_sample": [
+              [
+                0
+              ]
+            ]
+          },
+          "duckdb": {
+            "supported": true,
+            "equivalent": false,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 1,
+            "rewritten_rows": 1,
+            "original_sample": [
+              [
+                null
+              ]
+            ],
+            "rewritten_sample": [
+              [
+                0
+              ]
+            ]
+          },
+          "polars": {
+            "supported": true,
+            "equivalent": false,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 1,
+            "rewritten_rows": 1,
+            "original_sample": [
+              [
+                null
+              ]
+            ],
+            "rewritten_sample": [
+              [
+                0
+              ]
+            ]
+          },
+          "datafusion": {
+            "supported": true,
+            "equivalent": false,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 1,
+            "rewritten_rows": 1,
+            "original_sample": [
+              [
+                null
+              ]
+            ],
+            "rewritten_sample": [
+              [
+                0
+              ]
+            ]
+          }
+        },
+        "sqlglot_optimizer_check": {
+          "optimized_sql": "SELECT SUM(\"t\".\"a\") AS \"s\" FROM \"t\" AS \"t\" WHERE \"t\".\"a\" IS NULL",
+          "preserves_duckdb_3vl": true
+        }
+      },
+      {
+        "rule_id": "R06_demorgan_not_and",
+        "category": "kleene_3vl_identity",
+        "expected_sound_3vl": true,
+        "description": "De Morgan NOT (a = 1 AND b = 1) <=> (a <> 1 OR b <> 1) holds in Kleene 3VL.",
+        "original_sql": "SELECT id FROM t WHERE NOT (a = 1 AND b = 1) ORDER BY id",
+        "rewritten_sql": "SELECT id FROM t WHERE a <> 1 OR b <> 1 ORDER BY id",
+        "engines": {
+          "sqlite3": {
+            "supported": true,
+            "equivalent": true,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 5,
+            "rewritten_rows": 5,
+            "original_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                4
+              ]
+            ],
+            "rewritten_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                4
+              ]
+            ]
+          },
+          "duckdb": {
+            "supported": true,
+            "equivalent": true,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 5,
+            "rewritten_rows": 5,
+            "original_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                4
+              ]
+            ],
+            "rewritten_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                4
+              ]
+            ]
+          },
+          "polars": {
+            "supported": true,
+            "equivalent": true,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 5,
+            "rewritten_rows": 5,
+            "original_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                4
+              ]
+            ],
+            "rewritten_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                4
+              ]
+            ]
+          },
+          "datafusion": {
+            "supported": true,
+            "equivalent": true,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 5,
+            "rewritten_rows": 5,
+            "original_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                4
+              ]
+            ],
+            "rewritten_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                4
+              ]
+            ]
+          }
+        },
+        "sqlglot_optimizer_check": {
+          "optimized_sql": "SELECT \"t\".\"id\" AS \"id\" FROM \"t\" AS \"t\" WHERE \"t\".\"a\" <> 1 OR \"t\".\"b\" <> 1 ORDER BY \"id\"",
+          "preserves_duckdb_3vl": true
+        }
+      },
+      {
+        "rule_id": "R07_is_distinct_from_vs_neq",
+        "category": "null_safe_comparison",
+        "expected_sound_3vl": false,
+        "description": "IS DISTINCT FROM treats NULL as unequal to 1; <> evaluates to UNKNOWN.",
+        "original_sql": "SELECT id FROM t WHERE a IS DISTINCT FROM 1 ORDER BY id",
+        "rewritten_sql": "SELECT id FROM t WHERE a <> 1 ORDER BY id",
+        "engines": {
+          "sqlite3": {
+            "supported": true,
+            "equivalent": false,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 6,
+            "rewritten_rows": 3,
+            "original_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                7
+              ]
+            ],
+            "rewritten_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ]
+            ]
+          },
+          "duckdb": {
+            "supported": true,
+            "equivalent": false,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 6,
+            "rewritten_rows": 3,
+            "original_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                7
+              ]
+            ],
+            "rewritten_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ]
+            ]
+          },
+          "polars": {
+            "supported": true,
+            "equivalent": false,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 6,
+            "rewritten_rows": 3,
+            "original_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                7
+              ]
+            ],
+            "rewritten_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ]
+            ]
+          },
+          "datafusion": {
+            "supported": true,
+            "equivalent": false,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 6,
+            "rewritten_rows": 3,
+            "original_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                7
+              ]
+            ],
+            "rewritten_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ]
+            ]
+          }
+        },
+        "sqlglot_optimizer_check": {
+          "optimized_sql": "SELECT \"t\".\"id\" AS \"id\" FROM \"t\" AS \"t\" WHERE \"t\".\"a\" IS DISTINCT FROM 1 ORDER BY \"id\"",
+          "preserves_duckdb_3vl": true
+        }
+      },
+      {
+        "rule_id": "R08_and_false_annihilation",
+        "category": "kleene_3vl_identity",
+        "expected_sound_3vl": true,
+        "description": "UNKNOWN AND FALSE evaluates to FALSE under 3VL.",
+        "original_sql": "SELECT id FROM t WHERE a = 1 AND (1 = 0) ORDER BY id",
+        "rewritten_sql": "SELECT id FROM t WHERE 1 = 0 ORDER BY id",
+        "engines": {
+          "sqlite3": {
+            "supported": true,
+            "equivalent": true,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 0,
+            "rewritten_rows": 0,
+            "original_sample": [],
+            "rewritten_sample": []
+          },
+          "duckdb": {
+            "supported": true,
+            "equivalent": true,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 0,
+            "rewritten_rows": 0,
+            "original_sample": [],
+            "rewritten_sample": []
+          },
+          "polars": {
+            "supported": true,
+            "equivalent": true,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 0,
+            "rewritten_rows": 0,
+            "original_sample": [],
+            "rewritten_sample": []
+          },
+          "datafusion": {
+            "supported": true,
+            "equivalent": true,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 0,
+            "rewritten_rows": 0,
+            "original_sample": [],
+            "rewritten_sample": []
+          }
+        },
+        "sqlglot_optimizer_check": {
+          "optimized_sql": "SELECT \"t\".\"id\" AS \"id\" FROM \"t\" AS \"t\" WHERE FALSE ORDER BY \"id\"",
+          "preserves_duckdb_3vl": true
+        }
+      },
+      {
+        "rule_id": "R09_or_true_absorption",
+        "category": "kleene_3vl_identity",
+        "expected_sound_3vl": true,
+        "description": "UNKNOWN OR TRUE evaluates to TRUE under 3VL.",
+        "original_sql": "SELECT id FROM t WHERE a = 1 OR (1 = 1) ORDER BY id",
+        "rewritten_sql": "SELECT id FROM t WHERE 1 = 1 ORDER BY id",
+        "engines": {
+          "sqlite3": {
+            "supported": true,
+            "equivalent": true,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 9,
+            "rewritten_rows": 9,
+            "original_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                4
+              ]
+            ],
+            "rewritten_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                4
+              ]
+            ]
+          },
+          "duckdb": {
+            "supported": true,
+            "equivalent": true,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 9,
+            "rewritten_rows": 9,
+            "original_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                4
+              ]
+            ],
+            "rewritten_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                4
+              ]
+            ]
+          },
+          "polars": {
+            "supported": true,
+            "equivalent": true,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 9,
+            "rewritten_rows": 9,
+            "original_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                4
+              ]
+            ],
+            "rewritten_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                4
+              ]
+            ]
+          },
+          "datafusion": {
+            "supported": true,
+            "equivalent": true,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 9,
+            "rewritten_rows": 9,
+            "original_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                4
+              ]
+            ],
+            "rewritten_sample": [
+              [
+                1
+              ],
+              [
+                2
+              ],
+              [
+                3
+              ],
+              [
+                4
+              ]
+            ]
+          }
+        },
+        "sqlglot_optimizer_check": {
+          "optimized_sql": "SELECT \"t\".\"id\" AS \"id\" FROM \"t\" AS \"t\" ORDER BY \"id\"",
+          "preserves_duckdb_3vl": true
+        }
+      },
+      {
+        "rule_id": "R10_case_negation_flip",
+        "category": "case_null_branch",
+        "expected_sound_3vl": false,
+        "description": "Flipping CASE WHEN a = 1 THEN 10 ELSE 20 to a <> 1 maps NULL from 20 to 10.",
+        "original_sql": "SELECT id, CASE WHEN a = 1 THEN 10 ELSE 20 END AS v FROM t ORDER BY id",
+        "rewritten_sql": "SELECT id, CASE WHEN a <> 1 THEN 20 ELSE 10 END AS v FROM t ORDER BY id",
+        "engines": {
+          "sqlite3": {
+            "supported": true,
+            "equivalent": false,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 9,
+            "rewritten_rows": 9,
+            "original_sample": [
+              [
+                1,
+                20
+              ],
+              [
+                2,
+                20
+              ],
+              [
+                3,
+                20
+              ],
+              [
+                4,
+                10
+              ]
+            ],
+            "rewritten_sample": [
+              [
+                1,
+                20
+              ],
+              [
+                2,
+                20
+              ],
+              [
+                3,
+                20
+              ],
+              [
+                4,
+                10
+              ]
+            ]
+          },
+          "duckdb": {
+            "supported": true,
+            "equivalent": false,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 9,
+            "rewritten_rows": 9,
+            "original_sample": [
+              [
+                1,
+                20
+              ],
+              [
+                2,
+                20
+              ],
+              [
+                3,
+                20
+              ],
+              [
+                4,
+                10
+              ]
+            ],
+            "rewritten_sample": [
+              [
+                1,
+                20
+              ],
+              [
+                2,
+                20
+              ],
+              [
+                3,
+                20
+              ],
+              [
+                4,
+                10
+              ]
+            ]
+          },
+          "polars": {
+            "supported": true,
+            "equivalent": false,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 9,
+            "rewritten_rows": 9,
+            "original_sample": [
+              [
+                1,
+                20
+              ],
+              [
+                2,
+                20
+              ],
+              [
+                3,
+                20
+              ],
+              [
+                4,
+                10
+              ]
+            ],
+            "rewritten_sample": [
+              [
+                1,
+                20
+              ],
+              [
+                2,
+                20
+              ],
+              [
+                3,
+                20
+              ],
+              [
+                4,
+                10
+              ]
+            ]
+          },
+          "datafusion": {
+            "supported": true,
+            "equivalent": false,
+            "matches_lean4_3vl_oracle": true,
+            "original_rows": 9,
+            "rewritten_rows": 9,
+            "original_sample": [
+              [
+                1,
+                20
+              ],
+              [
+                2,
+                20
+              ],
+              [
+                3,
+                20
+              ],
+              [
+                4,
+                10
+              ]
+            ],
+            "rewritten_sample": [
+              [
+                1,
+                20
+              ],
+              [
+                2,
+                20
+              ],
+              [
+                3,
+                20
+              ],
+              [
+                4,
+                10
+              ]
+            ]
+          }
+        },
+        "sqlglot_optimizer_check": {
+          "optimized_sql": "SELECT \"t\".\"id\" AS \"id\", CASE WHEN \"t\".\"a\" = 1 THEN 10 ELSE 20 END AS \"v\" FROM \"t\" AS \"t\" ORDER BY \"id\"",
+          "preserves_duckdb_3vl": true
+        }
+      }
+    ]
+  },
+  "ieee754_semantics_audit": {
+    "input_vector": [
+      "-0.0",
+      "+0.0",
+      "NaN",
+      "NaN",
+      "+Inf",
+      "-Inf",
+      1.5,
+      null
+    ],
+    "engines": {
+      "sqlite3": {
+        "distinct_count": 5,
+        "distinct_values": [
+          "+0.0",
+          null,
+          "+Inf",
+          "-Inf",
+          1.5
+        ],
+        "group_by_groups": [
+          [
+            null,
+            3
+          ],
+          [
+            "-Inf",
+            1
+          ],
+          [
+            "+0.0",
+            2
+          ],
+          [
+            1.5,
+            1
+          ],
+          [
+            "+Inf",
+            1
+          ]
+        ],
+        "topk_desc_4": [
+          [
+            5,
+            "+Inf"
+          ],
+          [
+            7,
+            1.5
+          ],
+          [
+            1,
+            "+0.0"
+          ],
+          [
+            2,
+            "+0.0"
+          ]
+        ],
+        "min_max_count_distinct": [
+          "-Inf",
+          "+Inf",
+          4
+        ],
+        "converts_nan_to_null": true
+      },
+      "duckdb": {
+        "distinct_count": 6,
+        "distinct_values": [
+          1.5,
+          "+Inf",
+          "-Inf",
+          null,
+          "-0.0",
+          "NaN"
+        ],
+        "group_by_groups": [
+          [
+            "NaN",
+            2
+          ],
+          [
+            null,
+            1
+          ],
+          [
+            "-Inf",
+            1
+          ],
+          [
+            "-0.0",
+            2
+          ],
+          [
+            1.5,
+            1
+          ],
+          [
+            "+Inf",
+            1
+          ]
+        ],
+        "topk_desc_4": [
+          [
+            3,
+            "NaN"
+          ],
+          [
+            4,
+            "NaN"
+          ],
+          [
+            5,
+            "+Inf"
+          ],
+          [
+            7,
+            1.5
+          ]
+        ],
+        "min_max_count_distinct": [
+          "-Inf",
+          "NaN",
+          5
+        ],
+        "converts_nan_to_null": false
+      },
+      "polars": {
+        "distinct_count": 6,
+        "distinct_values": [
+          "-0.0",
+          "NaN",
+          "+Inf",
+          "-Inf",
+          1.5,
+          null
+        ],
+        "group_by_groups": [
+          [
+            "+0.0",
+            2
+          ],
+          [
+            "-Inf",
+            1
+          ],
+          [
+            "NaN",
+            2
+          ],
+          [
+            1.5,
+            1
+          ],
+          [
+            "+Inf",
+            1
+          ],
+          [
+            null,
+            1
+          ]
+        ],
+        "topk_desc_4": [
+          [
+            8,
+            null
+          ],
+          [
+            3,
+            "NaN"
+          ],
+          [
+            4,
+            "NaN"
+          ],
+          [
+            5,
+            "+Inf"
+          ]
+        ],
+        "min_max_count_distinct": [
+          "-Inf",
+          "+Inf",
+          5
+        ],
+        "converts_nan_to_null": false
+      },
+      "datafusion": {
+        "distinct_count": 6,
+        "distinct_values": [
+          "-Inf",
+          1.5,
+          "+0.0",
+          "+Inf",
+          "NaN",
+          null
+        ],
+        "group_by_groups": [
+          [
+            "+Inf",
+            1
+          ],
+          [
+            "NaN",
+            2
+          ],
+          [
+            "+0.0",
+            2
+          ],
+          [
+            "-Inf",
+            1
+          ],
+          [
+            null,
+            1
+          ],
+          [
+            1.5,
+            1
+          ]
+        ],
+        "topk_desc_4": [
+          [
+            8,
+            null
+          ],
+          [
+            4,
+            "NaN"
+          ],
+          [
+            3,
+            "NaN"
+          ],
+          [
+            5,
+            "+Inf"
+          ]
+        ],
+        "min_max_count_distinct": [
+          "-Inf",
+          "NaN",
+          5
+        ],
+        "converts_nan_to_null": false
+      }
+    },
+    "divergences": {
+      "distinct_count_by_engine": {
+        "sqlite3": 5,
+        "duckdb": 6,
+        "polars": 6,
+        "datafusion": 6
+      },
+      "max_value_by_engine": {
+        "sqlite3": "+Inf",
+        "duckdb": "NaN",
+        "polars": "+Inf",
+        "datafusion": "NaN"
+      },
+      "topk_desc_4_values_by_engine": {
+        "sqlite3": [
+          "+Inf",
+          1.5,
+          "+0.0",
+          "+0.0"
+        ],
+        "duckdb": [
+          "NaN",
+          "NaN",
+          "+Inf",
+          1.5
+        ],
+        "polars": [
+          null,
+          "NaN",
+          "NaN",
+          "+Inf"
+        ],
+        "datafusion": [
+          null,
+          "NaN",
+          "NaN",
+          "+Inf"
+        ]
+      },
+      "has_topk_divergence": true,
+      "has_distinct_count_divergence": true,
+      "has_max_divergence": true
+    }
+  },
+  "latency_100k_benchmark": {
+    "n_rows": 100000,
+    "null_fraction": 0.1,
+    "warmup_runs": 2,
+    "timed_runs": 11,
+    "all_top20_group_ids_match": true,
+    "all_result_hashes_match": true,
+    "engines": {
+      "sqlite3": {
+        "p50_ms": 37.502,
+        "p95_ms": 55.003,
+        "min_ms": 33.226,
+        "max_ms": 56.509,
+        "rows_per_sec_p50": 2666496,
+        "result_hash": "1a7ab94cc544d07b"
+      },
+      "duckdb": {
+        "p50_ms": 3.351,
+        "p95_ms": 4.779,
+        "min_ms": 2.882,
+        "max_ms": 5.604,
+        "rows_per_sec_p50": 29845401,
+        "result_hash": "1a7ab94cc544d07b"
+      },
+      "polars": {
+        "p50_ms": 3.17,
+        "p95_ms": 17.217,
+        "min_ms": 1.62,
+        "max_ms": 28.841,
+        "rows_per_sec_p50": 31544746,
+        "result_hash": "1a7ab94cc544d07b"
+      },
+      "datafusion": {
+        "p50_ms": 5.012,
+        "p95_ms": 14.368,
+        "min_ms": 2.535,
+        "max_ms": 15.903,
+        "rows_per_sec_p50": 19951717,
+        "result_hash": "1a7ab94cc544d07b"
+      }
+    }
+  }
+}

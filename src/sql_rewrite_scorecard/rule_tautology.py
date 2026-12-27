@@ -21,6 +21,7 @@ from sql_rewrite_scorecard.tokens import (
     is_word,
     parse_simple_comparison,
     split_top_level_bool,
+    split_top_level_commas,
     strip_leading_not,
     unwrap_parens,
 )
@@ -52,6 +53,81 @@ def _rule04_swapped_collation_reason(
             f"{right_info.label} is {right_coll})"
         )
     return None
+
+
+
+
+def _parse_rule04_in_predicate(
+    tokens: list[Token],
+    conn: sqlite3.Connection,
+    node: JoinNode,
+    tables: dict[str, str],
+    columns: dict[str, dict[str, str]],
+) -> tuple[
+    bool,
+    tuple[str, str],
+    tuple[str, ...],
+    tuple[str, str, ColumnNullability | None],
+] | None:
+    """Parse a simple column IN/NOT IN predicate with literal values, including NULL."""
+    candidate = unwrap_parens(tokens)
+    depth = 0
+    in_positions: list[int] = []
+
+    for idx, (kind, value) in enumerate(candidate):
+        if kind == "PUNCT" and value == "(":
+            depth += 1
+        elif kind == "PUNCT" and value == ")":
+            depth -= 1
+        elif depth == 0 and kind == "WORD" and value.upper() == "IN":
+            in_positions.append(idx)
+
+    if len(in_positions) != 1:
+        return None
+
+    in_idx = in_positions[0]
+    negated = in_idx > 0 and is_word(candidate, in_idx - 1, "NOT")
+    lhs_end = in_idx - 1 if negated else in_idx
+    lhs = candidate[:lhs_end]
+    rhs = candidate[in_idx + 1:]
+
+    if not lhs or len(rhs) < 3 or rhs[0] != ("PUNCT", "("):
+        return None
+
+    depth = 0
+    closing_idx = None
+    for idx, token in enumerate(rhs):
+        if token == ("PUNCT", "("):
+            depth += 1
+        elif token == ("PUNCT", ")"):
+            depth -= 1
+            if depth == 0:
+                closing_idx = idx
+                break
+
+    if closing_idx != len(rhs) - 1:
+        return None
+
+    items = split_top_level_commas(rhs[1:-1])
+    if not items:
+        return None
+
+    column = classify_operand(lhs, conn, node, tables, columns)
+    if column[0] not in ("COL", "UNRESOLVED_COL"):
+        return None
+
+    values: list[str] = []
+    for item in items:
+        classified = classify_operand(item, conn, node, tables, columns)
+        if classified[0] == "NULL":
+            values.append("NULL")
+        elif classified[0] == "LIT":
+            values.append(classified[1])
+        else:
+            return None
+
+    # IN-list order and duplicate entries do not change SQL membership semantics.
+    return negated, (column[0], column[1]), tuple(sorted(set(values))), column
 
 
 def check_rule04_expr(
@@ -233,6 +309,93 @@ def check_rule04_expr(
                     lean_theorem=theorem,
                 )
             )
+        in_predicates = []
+        for part in or_parts:
+            parsed = _parse_rule04_in_predicate(
+                part, conn, node, tables, columns
+            )
+            if parsed is not None:
+                in_predicates.append(parsed)
+
+        matched_in_pairs = set()
+        for idx, positive in enumerate(in_predicates):
+            for negative in in_predicates[idx + 1:]:
+                if (
+                    positive[0] == negative[0]
+                    or positive[1] != negative[1]
+                    or positive[2] != negative[2]
+                ):
+                    continue
+
+                pair_key = (positive[1], positive[2])
+                if pair_key in matched_in_pairs:
+                    break
+                matched_in_pairs.add(pair_key)
+
+                column_cls = positive[3]
+                info = column_cls[2]
+                column_label = (
+                    info.label if info is not None
+                    else column_cls[1]
+                )
+                expr_desc = (
+                    f"{column_label} IN (...) OR "
+                    f"{column_label} NOT IN (...)"
+                )
+
+                block_reasons = []
+                if "NULL" in positive[2]:
+                    block_reasons.append("the IN list contains NULL")
+                if info is None:
+                    block_reasons.append(
+                        "column nullability could not be verified"
+                    )
+                elif info.error is not None:
+                    block_reasons.append(
+                        info.error.removeprefix("Blocked: ").rstrip(".")
+                    )
+                elif not info.is_not_null:
+                    block_reasons.append(f"{column_label} is nullable")
+                elif info.is_null_extended:
+                    block_reasons.append(
+                        f"{column_label} can be null-extended by an outer join"
+                    )
+
+                allowed = not block_reasons
+                theorem = ""
+                if allowed:
+                    reason = (
+                        f"Allowed: {expr_desc} is a tautology because the column "
+                        "is NOT NULL and not null-extended."
+                    )
+                elif "NULL" in positive[2]:
+                    reason = (
+                        f"Blocked: {'; '.join(block_reasons)}; a NULL in the "
+                        "IN list can make the complementary predicates evaluate "
+                        "to UNKNOWN for nonmatching values."
+                    )
+                else:
+                    reason = (
+                        f"Blocked: {'; '.join(block_reasons)}; "
+                        f"{expr_desc} evaluates to UNKNOWN when the column is NULL."
+                    )
+
+                findings.append(
+                    QueryFinding(
+                        source=source,
+                        statement_index=stmt_index,
+                        line=line,
+                        outer_column=column_label,
+                        inner_column="IN list",
+                        allowed=allowed,
+                        reason=reason,
+                        query=stmt_sql,
+                        rule="rule04",
+                        lean_theorem=theorem,
+                    )
+                )
+                break
+
         for part in or_parts:
             findings.extend(
                 check_rule04_expr(
@@ -352,7 +515,8 @@ def check_rule10_self_equality(
                 reason=reason,
                 query=stmt_sql,
                 rule="rule10",
-                lean_theorem=theorem,
+                lean_theorem=theorem if comp[1] == "=" else "",
+                display_operator=comp[1],
             )
         )
     return findings

@@ -10,10 +10,12 @@ import sqlite3
 from sql_rewrite_scorecard.ast_visitors import extract_lhs_column_ref, parse_bare_column_ref
 from sql_rewrite_scorecard.models import JoinNode, QueryFinding, Token
 from sql_rewrite_scorecard.nullability import (
+    binding_scope,
     find_null_extended_ref,
     inspect_column_nullability,
     is_nonnull_literal,
     is_shadowed_bool_column,
+    resolve_column_ref,
 )
 from sql_rewrite_scorecard.rule01_not_in import (
     allow_not_in_to_not_exists,
@@ -21,6 +23,7 @@ from sql_rewrite_scorecard.rule01_not_in import (
     rule01_theorem,
 )
 from sql_rewrite_scorecard.rule_tautology import check_rule04_expr, check_rule10_self_equality
+from sql_rewrite_scorecard.subquery_sites import is_ref_filtered_not_null, not_null_filtered_refs
 from sql_rewrite_scorecard.tokens import (
     FLIPPED_OPS,
     collect_atomic_predicates,
@@ -37,6 +40,37 @@ from sql_rewrite_scorecard.tokens import (
 )
 
 
+def _has_nonnull_fallback_arg(
+    tokens: list[Token],
+    node: JoinNode,
+    tables: dict[str, str],
+    columns: dict[str, dict[str, str]],
+) -> bool:
+    """Whether a COALESCE or IFNULL expression can never yield NULL.
+
+    COALESCE returns its first non-NULL argument, so one non-null literal anywhere
+    makes the result non-null. IFNULL takes two arguments and falls back to the
+    second, so only a non-null second argument guarantees the same.
+    """
+    if len(tokens) < 3 or not is_punct(tokens, 1, "("):
+        return False
+    if is_word(tokens, 0, "COALESCE"):
+        close_idx = find_matching_paren(tokens, 1)
+        if close_idx != len(tokens) - 1:
+            return False
+        args = split_top_level_commas(tokens[2:close_idx])
+        return any(is_nonnull_literal(unwrap_parens(arg), node, tables, columns) for arg in args if arg)
+    if is_word(tokens, 0, "IFNULL"):
+        close_idx = find_matching_paren(tokens, 1)
+        if close_idx != len(tokens) - 1:
+            return False
+        args = [arg for arg in split_top_level_commas(tokens[2:close_idx]) if arg]
+        return len(args) == 2 and is_nonnull_literal(
+            unwrap_parens(args[1]), node, tables, columns
+        )
+    return False
+
+
 def check_rule02_count(
     conn: sqlite3.Connection,
     branch_tokens: list[Token],
@@ -51,6 +85,7 @@ def check_rule02_count(
 ) -> list[QueryFinding]:
     """Check Rule 2: COUNT(col) equivalence to COUNT(*) on nullable or outer-joined columns."""
     findings: list[QueryFinding] = []
+    filtered_refs = not_null_filtered_refs(branch_tokens)
     idx = 0
     end = len(branch_tokens)
     while idx < end:
@@ -70,7 +105,11 @@ def check_rule02_count(
             if not arg_tokens or arg_tokens == [("OTHER", "*")]:
                 continue
             unwrapped_arg = unwrap_parens(arg_tokens)
-            if not unwrapped_arg or is_nonnull_literal(unwrapped_arg, node, tables, columns):
+            if (
+                not unwrapped_arg
+                or is_nonnull_literal(unwrapped_arg, node, tables, columns)
+                or _has_nonnull_fallback_arg(unwrapped_arg, node, tables, columns)
+            ):
                 continue
             if is_null_literal(unwrapped_arg):
                 findings.append(
@@ -112,8 +151,22 @@ def check_rule02_count(
                 )
                 continue
             info = inspect_column_nullability(conn, col_ref, node, tables, columns)
+            scopes = [node]
+            while scopes[-1].enclosing is not None:
+                scopes.append(scopes[-1].enclosing)
+            bound_scope = binding_scope(col_ref, tuple(scopes))
+            resolved_col = resolve_column_ref(col_ref, bound_scope, tables, columns)
+            filtered_not_null = not isinstance(resolved_col, str) and is_ref_filtered_not_null(
+                filtered_refs, resolved_col[1], resolved_col[0], resolved_col[2], len(bound_scope.sources)
+            )
             if info.error is not None:
                 allowed, theorem, reason = False, "rule02_unsound_nullable", info.error
+            elif filtered_not_null:
+                allowed, theorem = True, "rule02_sound_not_null"
+                reason = (
+                    f"Allowed: {info.label} is filtered by IS NOT NULL in the WHERE clause; "
+                    f"COUNT({info.label}) equals COUNT(*)."
+                )
             elif not info.is_not_null:
                 allowed, theorem = False, "rule02_unsound_nullable"
                 reason = (
@@ -332,6 +385,119 @@ def check_rule07_not_in_null_list(
     return findings
 
 
+def check_rule12_avg(
+    conn: sqlite3.Connection,
+    branch_tokens: list[Token],
+    node: JoinNode,
+    tables: dict[str, str],
+    columns: dict[str, dict[str, str]],
+    *,
+    source: str,
+    stmt_index: int,
+    line: int,
+    stmt_sql: str,
+) -> list[QueryFinding]:
+    """Check Rule 12: AVG(col) equivalence to SUM(col) / COUNT(*) on nullable or outer-joined columns."""
+    findings: list[QueryFinding] = []
+    idx = 0
+    end = len(branch_tokens)
+    while idx < end:
+        if is_punct(branch_tokens, idx, "("):
+            close_idx = find_matching_paren(branch_tokens, idx)
+            if is_subquery_tokens(branch_tokens[idx + 1 : close_idx]):
+                idx = close_idx + 1
+                continue
+        if idx + 1 < end and is_word(branch_tokens, idx, "AVG") and is_punct(branch_tokens, idx + 1, "("):
+            close_idx = find_matching_paren(branch_tokens, idx + 1)
+            arg_tokens = branch_tokens[idx + 2 : close_idx]
+            idx = close_idx + 1
+            if is_word(arg_tokens, 0, "DISTINCT"):
+                continue
+            if is_word(arg_tokens, 0, "ALL"):
+                arg_tokens = arg_tokens[1:]
+            unwrapped_arg = unwrap_parens(arg_tokens)
+            if not unwrapped_arg or is_nonnull_literal(unwrapped_arg, node, tables, columns):
+                continue
+            if is_null_literal(unwrapped_arg):
+                findings.append(
+                    QueryFinding(
+                        source=source,
+                        statement_index=stmt_index,
+                        line=line,
+                        outer_column="NULL",
+                        inner_column="",
+                        allowed=False,
+                        reason="Blocked: AVG(NULL) operates on a literal NULL rather than a verified NOT NULL column.",
+                        query=stmt_sql,
+                        rule="rule12",
+                        lean_theorem="rule12_unsound_nullable",
+                    )
+                )
+                continue
+            col_ref = is_shadowed_bool_column(unwrapped_arg, node, tables, columns) or parse_bare_column_ref(
+                unwrapped_arg
+            )
+            if col_ref is None:
+                expr_label = format_tokens(unwrapped_arg)
+                findings.append(
+                    QueryFinding(
+                        source=source,
+                        statement_index=stmt_index,
+                        line=line,
+                        outer_column=expr_label,
+                        inner_column="",
+                        allowed=False,
+                        reason=(
+                            f"Blocked: AVG({expr_label}) targets an expression whose non-nullability "
+                            "cannot be verified against the schema; equivalence to SUM(...) / COUNT(*) "
+                            "is not guaranteed."
+                        ),
+                        query=stmt_sql,
+                        rule="rule12",
+                        lean_theorem="rule12_unsound_nullable",
+                    )
+                )
+                continue
+            info = inspect_column_nullability(conn, col_ref, node, tables, columns)
+            if info.error is not None:
+                allowed, theorem, reason = False, "rule12_unsound_nullable", info.error
+            elif not info.is_not_null:
+                allowed, theorem = False, "rule12_unsound_nullable"
+                reason = (
+                    f"Blocked: {info.label} is nullable; "
+                    f"AVG({info.label}) skips NULL rows while SUM({info.label}) / COUNT(*) counts them."
+                )
+            elif info.is_null_extended:
+                allowed, theorem = False, "rule12_unsound_nullable"
+                reason = (
+                    f"Blocked: {info.label} can be null-extended by an outer join; "
+                    f"AVG({info.label}) skips unmatched NULL rows while SUM({info.label}) / COUNT(*) counts them."
+                )
+            else:
+                allowed, theorem = True, "rule12_sound_not_null"
+                reason = (
+                    f"Allowed: {info.label} is NOT NULL and not null-extended by an outer join; "
+                    f"AVG({info.label}) equals SUM({info.label}) / COUNT(*)."
+                )
+            findings.append(
+                QueryFinding(
+                    source=source,
+                    statement_index=stmt_index,
+                    line=line,
+                    outer_column=info.label,
+                    inner_column="",
+                    allowed=allowed,
+                    reason=reason,
+                    query=stmt_sql,
+                    rule="rule12",
+                    lean_theorem=theorem,
+                )
+            )
+            continue
+        idx += 1
+    return findings
+
+
 __all__ = [
     "allow_not_in_to_not_exists",
     "check_rule02_count",
@@ -339,6 +505,7 @@ __all__ = [
     "check_rule05_where",
     "check_rule07_not_in_null_list",
     "check_rule10_self_equality",
+    "check_rule12_avg",
     "evaluate_not_in_site",
     "rule01_theorem",
 ]

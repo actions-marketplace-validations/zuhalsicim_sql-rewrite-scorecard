@@ -4,8 +4,21 @@ All notable changes to `sql-rewrite-scorecard` are documented in this file.
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-27
+
+### Added
+- `--dialect mysql` reads MySQL and MariaDB `mysqldump --no-data` schemas with conservative nullability and collation tracking, contributed by Nandaninaulaa (#72).
+- Rule 12 checks `AVG(x)` vs `SUM(x) / COUNT(*)` on nullable columns, contributed by vaibhav-0x (#73).
+- Rule 1 checks `x <> ALL (...)` and `x != ALL (...)` subqueries, contributed by brevitywithorion (#78), and allows constant non-NULL subqueries such as `SELECT 1 FROM r`, contributed by Jakmaroli (#83).
+- Rule 4 detects negated equality tautologies (`y = 5 OR NOT y = 5`), contributed by Naman20101 (#71), and `IN` / `NOT IN` tautology pairs, contributed by snehassneha4578-collab (#84).
+- SQLite and PostgreSQL `CHECK (col IS NOT NULL)` constraints are read from schemas, contributed by merna112 (#59, #67).
+- Single-table `SELECT * FROM t` CTE passthrough (while staying blocked on column-list renames such as `WITH c(id, a) AS (...)`), contributed by aaqilmohamedkt (#50).
+- New SQLite oracle tests and Lean 4 counterexamples for `EXCEPT`/`INTERSECT` (#23, #69), `SUM(a + b)` (#79), correlated `COUNT(*) = 0` (#80), and `COUNT(DISTINCT x)` (#85, contributed by Srujansa), plus Django (#61) and dbt (#49) examples.
+
 ### Fixed
-- Rule 1 checks `NOT (x IN (...) AND x IS NOT NULL)`, which Django writes for `exclude(x__in=...)` on a nullable column. It blocks when the subquery column can be `NULL`, and allows when that column is `NOT NULL`, even if `x` can be `NULL`. Any other condition after `AND` is still left unchecked. The findings name the Lean theorems `rule01_sound_guarded` and `rule01_unsound_guarded_nullable` (#54).
+- Rule 1 checks `NOT (x IN (...) AND x IS NOT NULL)`, which Django writes for `exclude(x__in=...)` on a nullable column. It blocks when the subquery column can be `NULL`, and allows when that column is `NOT NULL`, even if `x` can be `NULL`. Any other condition after `AND` is still left unchecked. The findings name the Lean theorems `rule01_sound_guarded` and `rule01_unsound_guarded_nullable` (#54, contributed by Siddardha-CH (#56)).
+- Rule 1 and Rule 2 accept a column that the top-level `WHERE` filters with `col IS NOT NULL` (alone or joined with `AND`): `x NOT IN (SELECT y FROM r WHERE y IS NOT NULL)` and `COUNT(y) ... WHERE y IS NOT NULL` are allowed. A top-level `OR` still blocks (#36, contributed by saftman (#60)).
+- Rule 10 preserves the original comparison operator in reports, contributed by gavloz-dev (#82).
 
 ## [1.4.1] - 2026-12-25
 

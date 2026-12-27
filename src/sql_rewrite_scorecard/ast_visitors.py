@@ -115,15 +115,18 @@ def _collect_not_in_subqueries(
         pos += 1
 
 
-def _derived_source(inner: JoinNode, alias: str | None, *, total_row: bool) -> JoinNode:
+def _derived_source(
+    inner: JoinNode, alias: str | None, *, total_row: bool, allow_passthrough: bool = True
+) -> JoinNode:
     """A CTE or derived table as one source.
 
     Its own tables stay listed for null extension, but without a name: SQL outside
     cannot refer to them, and a base table of the same name is a different table.
     """
-    own = frozenset({(None, alias)})
+    pt = inner.passthrough if allow_passthrough else None
+    own = frozenset({(pt, alias)})
     return JoinNode(
-        frozenset((table, None) for table, _ in inner.sources) | own,
+        own if pt else frozenset((table, None) for table, _ in inner.sources) | own,
         frozenset((table, None) for table, _ in inner.null_extended),
         total_row,
     )
@@ -147,10 +150,11 @@ def parse_table_factor(
             inner_analysis = analyze_query_tokens(inner_tokens, ctes)
             not_in_subqueries.extend(inner_analysis.not_in_subqueries)
             alias, next_idx = parse_optional_alias(tokens, close_idx + 1)
+            after_columns = _skip_brackets(tokens, next_idx)
             total_row = inner_analysis.outer.total_row or has_total_row(inner_tokens)
-            return _derived_source(inner_analysis.outer, alias, total_row=total_row), _skip_brackets(
-                tokens, next_idx
-            )
+            return _derived_source(
+                inner_analysis.outer, alias, total_row=total_row, allow_passthrough=(after_columns == next_idx)
+            ), after_columns
         node, _ = parse_from_clause(tokens, idx + 1, close_idx, ctes, not_in_subqueries)
         alias, next_idx = parse_optional_alias(tokens, close_idx + 1)
         if alias is not None:
@@ -174,7 +178,9 @@ def parse_table_factor(
     name = alias or table_name
     if not schema_qualified and table_name in ctes:
         cte_node = ctes[table_name]
-        return _derived_source(cte_node, name, total_row=cte_node.total_row), after_columns
+        return _derived_source(
+            cte_node, name, total_row=cte_node.total_row, allow_passthrough=(after_columns == pos)
+        ), after_columns
     node = JoinNode(frozenset({(table_name, name)}), frozenset())
     if is_function or after_columns != pos:
         # The column names of the schema do not hold for a function or a renamed table.
@@ -231,7 +237,7 @@ def parse_with_clauses(
     ctes: dict[str, JoinNode] = dict(outer_ctes) if outer_ctes is not None else {}
     cte_subqueries: list[JoinNode] = []
     cte_bodies: list[tuple[list[Token], dict[str, JoinNode]]] = []
-    named_bodies: list[tuple[str, list[Token]]] = []
+    named_bodies: list[tuple[str, list[Token], bool]] = []
     recursive = False
     pos = 0
     end = len(tokens)
@@ -246,7 +252,8 @@ def parse_with_clauses(
                 break
             cte_name = tokens[pos][1].lower()
             pos += 1
-            if is_punct(tokens, pos, "("):
+            has_col_list = is_punct(tokens, pos, "(")
+            if has_col_list:
                 pos = find_matching_paren(tokens, pos) + 1
             if not is_word(tokens, pos, "AS"):
                 break
@@ -258,27 +265,46 @@ def parse_with_clauses(
             if not is_punct(tokens, pos, "("):
                 raise ValueError("Expected parenthesized CTE query.")
             close_idx = find_matching_paren(tokens, pos)
-            named_bodies.append((cte_name, tokens[pos + 1 : close_idx]))
+            named_bodies.append((cte_name, tokens[pos + 1 : close_idx], has_col_list))
             pos = close_idx + 1
             if is_punct(tokens, pos, ","):
                 pos += 1
                 continue
             break
 
-    for idx, (cte_name, body_tokens) in enumerate(named_bodies):
+    for idx, (cte_name, body_tokens, has_col_list) in enumerate(named_bodies):
         # A body can read itself, in SQLite also without RECURSIVE when it has a UNION, and
         # SQLite lets it read a later CTE. Neither is analyzed yet, so the name is unknown there.
         reads_itself = recursive or any(is_word(body_tokens, at, "UNION") for at in range(len(body_tokens)))
-        unknown = [later for later, _ in named_bodies[idx if reads_itself else idx + 1 :]]
+        unknown = [later for later, _, _ in named_bodies[idx if reads_itself else idx + 1 :]]
         body_ctes = {**ctes, **{name: JoinNode(frozenset(), frozenset()) for name in unknown}}
         cte_bodies.append((body_tokens, body_ctes))
         cte_analysis = analyze_query_tokens(body_tokens, body_ctes)
         ctes[cte_name] = replace(
-            cte_analysis.outer, total_row=cte_analysis.outer.total_row or has_total_row(body_tokens)
+            cte_analysis.outer,
+            total_row=cte_analysis.outer.total_row or has_total_row(body_tokens),
+            passthrough=None if has_col_list else cte_analysis.outer.passthrough,
         )
         cte_subqueries.extend(cte_analysis.not_in_subqueries)
 
     return ctes, pos, cte_subqueries, cte_bodies
+
+
+def _passthrough_table(tokens, pos, ctes):
+    rest = tokens[pos:]
+    if len(rest) < 4 or not is_word(rest, 0, "SELECT") or not rest[1][1] == "*" or not is_word(rest, 2, "FROM"):
+        return None
+    table = rest[3][1].lower() if rest[3][0] in ("WORD", "IDENT") else None
+    if table is None:
+        return None
+    tail = rest[4:]
+    if tail and is_word(tail, 0, "AS"):
+        tail = tail[1:]
+    if len(tail) > 1 or (tail and tail[0][0] not in ("WORD", "IDENT")):
+        return None
+    if table in ctes:
+        return ctes[table].passthrough
+    return table
 
 
 def analyze_query_tokens(
@@ -288,6 +314,7 @@ def analyze_query_tokens(
     """Analyze a tokenized SQL query for base/CTE table sources and outer-join null extension."""
     tokens = unwrap_parens(tokens)
     ctes, pos, cte_subqueries, _ = parse_with_clauses(tokens, outer_ctes)
+    passthrough = _passthrough_table(tokens, pos, ctes)
     sources: set[SourceRef] = set()
     null_extended: set[SourceRef] = set()
     total_row = False
@@ -343,7 +370,7 @@ def analyze_query_tokens(
         pos += 1
 
     return QueryAnalysis(
-        JoinNode(frozenset(sources), frozenset(null_extended), total_row),
+        JoinNode(frozenset(sources), frozenset(null_extended), total_row, passthrough=passthrough),
         tuple(not_in_subqueries),
     )
 

@@ -32,6 +32,8 @@ class TestFromClause(unittest.TestCase):
             "SELECT COUNT(o.id) FROM t AS o(id, a)",
             "SELECT COUNT(id) FROM t o(id, a)",
             "SELECT COUNT(o.id) FROM (SELECT * FROM t) AS o(id, a)",
+            "WITH c(id, a) AS (SELECT * FROM t) SELECT COUNT(c.id) FROM c",
+            "WITH c AS (SELECT * FROM t) SELECT COUNT(o.id) FROM c AS o(id, a)",
         ):
             with self.subTest(query=query):
                 self.assertEqual(self.allowed(query), [False])

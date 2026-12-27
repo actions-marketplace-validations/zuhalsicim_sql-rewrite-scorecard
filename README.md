@@ -1,5 +1,7 @@
 # SQL Rewrite Soundness Scorecard
 
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18874/badge)](https://www.bestpractices.dev/projects/18874)
+
 <p>
   <a href="https://github.com/marketplace/actions/sql-3vl-rewrite-guard"><img src="https://img.shields.io/badge/GitHub%20Marketplace-SQL%203VL%20Rewrite%20Guard-blue?logo=github" alt="GitHub Marketplace"></a>
   <a href="https://github.com/zuhalsicim/sql-rewrite-scorecard/releases/latest"><img src="https://img.shields.io/github/v/release/zuhalsicim/sql-rewrite-scorecard" alt="Latest Release"></a>
@@ -34,6 +36,7 @@ in a `WHERE`.
 - **Install Python package:** `pip install sql-rewrite-scorecard`
 - **GitHub Marketplace Action:** `uses: zuhalsicim/sql-rewrite-scorecard@v1`
 - **Zenodo Archive:** [https://doi.org/10.5281/zenodo.24952531](https://doi.org/10.5281/zenodo.24952531)
+- **Docs & Community:** [Wiki](https://github.com/zuhalsicim/sql-rewrite-scorecard/wiki) · [Discussions](https://github.com/zuhalsicim/sql-rewrite-scorecard/discussions)
 
 ## Try It on Your Own Queries
 
@@ -47,6 +50,15 @@ sql-rewrite-gate --schema schema.sql --dialect postgres --sql-file queries/
 [BLOCK] [rule01] queries/inactive.sql:1 (customers.id NOT IN orders.customer_id): Blocked: orders.customer_id is
 nullable; NOT IN to NOT EXISTS is unsound under SQL three-valued logic. [rule01_unsound_nullable]
 ```
+
+For MySQL or MariaDB, export the schema without rows and select the MySQL reader:
+
+```sh
+mysqldump --no-data mydb > schema.sql
+sql-rewrite-gate --schema schema.sql --dialect mysql --sql-file queries/
+```
+
+The MySQL reader inspects table definitions without executing the dump. If an ALTER TABLE statement cannot be interpreted safely, the affected table is omitted and checks using it block rather than assuming stale nullability.
 
 Leave out `--dialect postgres` when the schema is written for SQLite. The PostgreSQL reader was compared with PostgreSQL 19 on the public schemas of eight projects, GitLab and Discourse among them. 22,536 columns were compared and all had the same `NOT NULL`.
 
@@ -63,6 +75,14 @@ python schema_gate.py --schema django_out/schema.sql --sql-file django_out/queri
 ```
 
 All three queries are blocked: `exclude(id__in=Order.objects.values("customer"))` and `exclude(id__in=Order.objects.filter(customer__isnull=False).values("customer"))` are blocked by `rule01` because `customer_id` is nullable in the DDL (the gate does not read `IS NOT NULL` filters yet), and `aggregate(Count("coupon_code"))` is blocked by `rule02` because `coupon_code` is nullable.
+
+### With SQLAlchemy
+
+[`examples/sqlalchemy_queries.py`](https://github.com/zuhalsicim/sql-rewrite-scorecard/blob/main/examples/sqlalchemy_queries.py) passes safe and blocked queries (`NOT IN`, `COUNT(col)`, `LEFT OUTER JOIN` with a `WHERE` filter on the nullable right side) directly into `scan_sql_text`. It uses SQLAlchemy Core compilation when installed and falls back to the equivalent SQL strings with zero extra required packages:
+
+```sh
+python examples/sqlalchemy_queries.py
+```
 
 ## What You Can Use It For
 

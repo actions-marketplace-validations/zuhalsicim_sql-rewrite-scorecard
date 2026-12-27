@@ -52,3 +52,7 @@ open SqlScorecard
 #print axioms rule11_except_sound_not_null
 #print axioms rule11_intersect_unsound_nullable
 #print axioms rule11_intersect_sound_not_null
+#print axioms rule12_counterexample_avg
+#print axioms rule12_counterexample_sum_div_count_star
+#print axioms rule12_unsound_nullable
+#print axioms rule12_sound_not_null
