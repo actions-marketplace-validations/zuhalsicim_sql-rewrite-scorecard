@@ -431,6 +431,34 @@ class TestSqliteScorecardOracle(unittest.TestCase):
             run_db(ddl_nn, "SELECT a, b FROM t WHERE a = b"),
         )
 
+    def test_min_vs_order_by_asc_limit_1(self) -> None:
+        ddl_null = [
+            "CREATE TABLE t (x INT);",
+            "INSERT INTO t VALUES (NULL), (5);",
+        ]
+        self.assertEqual(run_db(ddl_null, "SELECT MIN(x) FROM t"), [(5,)])
+        self.assertEqual(run_db(ddl_null, "SELECT x FROM t ORDER BY x ASC LIMIT 1"), [(None,)])
+        self.assertEqual(
+            run_db(ddl_null, "SELECT x FROM t WHERE x IS NOT NULL ORDER BY x ASC LIMIT 1"),
+            [(5,)],
+        )
 
+        ddl_nn = [
+            "CREATE TABLE t (x INT NOT NULL);",
+            "INSERT INTO t VALUES (10), (5);",
+        ]
+        self.assertEqual(
+            run_db(ddl_nn, "SELECT MIN(x) FROM t"),
+            run_db(ddl_nn, "SELECT x FROM t ORDER BY x ASC LIMIT 1"),
+        )   
+    def test_null_comparison_vs_is_null(self) -> None:
+        ddl = [
+            "CREATE TABLE r (y INT);",
+            "INSERT INTO r VALUES (2), (NULL);",
+        ]
+        self.assertEqual(run_db(ddl, "SELECT y FROM r WHERE y = NULL"), [])
+        self.assertEqual(run_db(ddl, "SELECT y FROM r WHERE y IS NULL"), [(None,)])
+        self.assertEqual(run_db(ddl, "SELECT y FROM r WHERE y <> NULL"), [])
+        self.assertEqual(run_db(ddl, "SELECT y FROM r WHERE y IS NOT NULL"), [(2,)])
 if __name__ == "__main__":
     unittest.main()

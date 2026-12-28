@@ -1,0 +1,54 @@
+name-template: "v$RESOLVED_VERSION"
+tag-template: "v$RESOLVED_VERSION"
+change-template: "- $CHANGE_TITLE ($CHANGE_REFERENCE) $CHANGE_AUTHORS"
+no-changes-template: "- Maintenance updates since the previous release."
+
+categories:
+  - title: "Added"
+    semver-increment: minor
+    when:
+      labels:
+        - "enhancement"
+        - "rules"
+  - title: "Fixed"
+    semver-increment: patch
+    when:
+      labels:
+        - "bug"
+  - title: "Lean Proofs"
+    semver-increment: patch
+    when:
+      labels:
+        - "lean"
+  - title: "Tests and Benchmarks"
+    semver-increment: patch
+    when:
+      labels:
+        - "tests"
+  - title: "Documentation and Playground"
+    semver-increment: patch
+    when:
+      labels:
+        - "documentation"
+        - "playground"
+  - title: "CI and Maintenance"
+    semver-increment: patch
+    when:
+      labels:
+        - "ci"
+  - type: "version-resolver"
+    semver-increment: "major"
+    when:
+      label: "major"
+
+version-resolver:
+  default: patch
+
+template: |
+  ## Changes
+
+  $CHANGES
+
+  ## Contributors
+
+  $CONTRIBUTORS

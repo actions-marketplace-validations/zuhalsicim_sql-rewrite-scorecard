@@ -421,3 +421,39 @@ def is_is_null_predicate(tokens: list[Token]) -> bool:
                 if is_word(tokens, idx + 1, "NOT") and is_word(tokens, idx + 2, "NULL"):
                     return True
     return False
+
+def extract_case_when_predicates(tokens: list[Token]) -> list[list[Token]]:
+    """Return the predicate tokens between WHEN and THEN of every CASE expression."""
+    predicates: list[list[Token]] = []
+    depth = 0
+    pos = 0
+    end = len(tokens)
+    while pos < end:
+        if is_punct(tokens, pos, "("):
+            depth += 1
+            pos += 1
+            continue
+        if is_punct(tokens, pos, ")"):
+            depth = max(0, depth - 1)
+            pos += 1
+            continue
+        if is_word(tokens, pos, "WHEN"):
+            base = depth
+            start = pos + 1
+            inner = pos
+            while inner < end:
+                if is_punct(tokens, inner, "("):
+                    depth += 1
+                elif is_punct(tokens, inner, ")"):
+                    depth = max(0, depth - 1)
+                elif depth == base and is_word(tokens, inner, "THEN"):
+                    break
+                inner += 1
+            predicate = tokens[start:inner]
+            if predicate:
+                predicates.append(predicate)
+            depth = base
+            pos = inner + 1 if inner < end else end
+            continue
+        pos += 1
+    return predicates

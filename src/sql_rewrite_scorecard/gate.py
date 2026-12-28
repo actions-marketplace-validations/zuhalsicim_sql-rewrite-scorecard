@@ -36,12 +36,16 @@ from sql_rewrite_scorecard.rewrite_rules import (
     check_rule07_not_in_null_list,
     check_rule10_self_equality,
     check_rule12_avg,
+    check_rule15_is_distinct_from,
     evaluate_not_in_site,
     rule01_theorem,
 )
 from sql_rewrite_scorecard.rule09_coalesce import check_rule09_coalesce_add
 from sql_rewrite_scorecard.rule13_min_limit import check_rule13_min_limit
+from sql_rewrite_scorecard.rule16_null_comparison import check_rule16_null_comparison
+from sql_rewrite_scorecard.rule_sum import check_rule14_sum_of_addition
 from sql_rewrite_scorecard.tokens import (
+    extract_case_when_predicates,
     extract_clause_slices,
     find_matching_paren,
     is_punct,
@@ -114,7 +118,7 @@ def _scan_block_extra_rules(
             findings.extend(check_rule02_count(conn, branch_unwrapped, node, tables, columns, **ctx))
         where_clauses = (
             extract_clause_slices(branch_unwrapped, frozenset({"WHERE"}))
-            if active_rules & frozenset({"rule04", "rule05", "rule10"})
+            if active_rules & frozenset({"rule04", "rule05", "rule10", "rule15", "rule16"})
             else []
         )
         if "rule04" in active_rules:
@@ -128,12 +132,26 @@ def _scan_block_extra_rules(
         if "rule09" in active_rules:
             findings.extend(check_rule09_coalesce_add(conn, branch_unwrapped, node, tables, columns, **ctx))
         if "rule10" in active_rules:
-            for clause in where_clauses:
+            self_equality_clauses = list(where_clauses)
+            self_equality_clauses.extend(extract_clause_slices(branch_unwrapped, frozenset({"HAVING"})))
+            self_equality_clauses.extend(extract_case_when_predicates(branch_unwrapped))
+            for clause in self_equality_clauses:
                 findings.extend(check_rule10_self_equality(conn, clause, scope, tables, columns, **ctx))
+        if "rule15" in active_rules:
+            for clause in where_clauses:
+                findings.extend(check_rule15_is_distinct_from(conn, clause, scope, tables, columns, **ctx))
+        if "rule16" in active_rules:
+            null_cmp_clauses = list(where_clauses)
+            null_cmp_clauses.extend(extract_clause_slices(branch_unwrapped, frozenset({"HAVING"})))
+            null_cmp_clauses.extend(extract_case_when_predicates(branch_unwrapped))
+            for clause in null_cmp_clauses:
+                findings.extend(check_rule16_null_comparison(clause, **ctx))
         if "rule12" in active_rules:
             findings.extend(check_rule12_avg(conn, branch_unwrapped, node, tables, columns, **ctx))
         if "rule13" in active_rules:
             findings.extend(check_rule13_min_limit(conn, branch_unwrapped, node, tables, columns, **ctx))
+        if "rule14" in active_rules:
+            findings.extend(check_rule14_sum_of_addition(conn, branch_unwrapped, node, tables, columns, **ctx))
 
         idx = 0
         end = len(branch_unwrapped)

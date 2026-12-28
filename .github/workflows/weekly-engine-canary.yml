@@ -1,0 +1,124 @@
+name: Weekly SQL Engine Canary
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  canary:
+    name: Cross-Engine NULL Divergence Canary (Latest PyPI)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install latest upstream SQL engines
+        run: |
+          python -m pip install --upgrade pip
+          pip install --upgrade duckdb polars datafusion pyarrow sqlglot
+
+      - name: Run replay and differential canary across latest engines
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import importlib.metadata
+          import json
+          import os
+          import sqlite3
+          import subprocess
+          import sys
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          packages = ["duckdb", "polars", "datafusion", "pyarrow", "sqlglot"]
+          versions = {"sqlite3": sqlite3.sqlite_version}
+          for pkg in packages:
+              versions[pkg] = importlib.metadata.version(pkg)
+
+          replay_proc = subprocess.run(
+              [sys.executable, "engines/compare.py", "--replay"],
+              capture_output=True,
+              text=True,
+              check=False,
+          )
+
+          fuzz_results = {}
+          for engine in ("duckdb", "polars", "datafusion", "sqlglot"):
+              proc = subprocess.run(
+                  [sys.executable, "engines/compare.py", engine, "--seconds", "15"],
+                  capture_output=True,
+                  text=True,
+                  check=False,
+              )
+              fuzz_results[engine] = {
+                  "returncode": proc.returncode,
+                  "diverged": proc.returncode != 0,
+                  "stdout": proc.stdout.strip(),
+                  "stderr": proc.stderr.strip(),
+              }
+
+          report = {
+              "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+              "versions": versions,
+              "replay": {
+                  "returncode": replay_proc.returncode,
+                  "stdout": replay_proc.stdout.strip(),
+                  "stderr": replay_proc.stderr.strip(),
+              },
+              "fuzz_15s": fuzz_results,
+          }
+          Path("canary_report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+
+          lines = [
+              "## Weekly Cross-Engine SQL NULL Canary (Latest PyPI)",
+              "",
+              f"- **Run (UTC):** `{report['timestamp_utc']}`",
+              "",
+              "### Installed Upstream Engine Versions",
+              "| Engine | Version |",
+              "| :--- | :---: |",
+          ]
+          for eng, ver in versions.items():
+              lines.append(f"| `{eng}` | `{ver}` |")
+          lines.extend([
+              "",
+              "### Confirmed Findings Replay (`engines/compare.py --replay`)",
+              "```text",
+              report["replay"]["stdout"] or "(no output)",
+              "```",
+              "",
+              "### 15-Second Differential Fuzzing Summary",
+              "| Engine | Status | First Line |",
+              "| :--- | :---: | :--- |",
+          ])
+          for eng, res in fuzz_results.items():
+              status = "DIVERGENCE FOUND" if res["diverged"] else "CLEAN"
+              first_line = (res["stdout"].splitlines() or ["(no output)"])[0]
+              lines.append(f"| `{eng}` | `{status}` | `{first_line}` |")
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with Path(summary_path).open("a", encoding="utf-8") as fh:
+                  fh.write("\n".join(lines) + "\n")
+          print("\n".join(lines))
+          PY
+
+      - name: Upload canary report artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: weekly-sql-engine-canary
+          path: canary_report.json
+          retention-days: 90

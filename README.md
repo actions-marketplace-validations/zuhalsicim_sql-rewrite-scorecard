@@ -34,9 +34,19 @@ in a `WHERE`.
 - **Try it in your browser:** [paste a schema and your queries](https://zuhalsicimkaradavut.com/sql-rewrite-scorecard/), nothing to install and nothing sent anywhere
 - **Interactive SQL 3VL Lab:** [https://zuhalsicimkaradavut.com/sql-null/](https://zuhalsicimkaradavut.com/sql-null/) · **10-rule table:** [SCORECARD.md](https://github.com/zuhalsicim/sql-rewrite-scorecard/blob/main/SCORECARD.md) · **Engine & optimizer audit:** [OPTIMIZER_AUDIT.md](https://github.com/zuhalsicim/sql-rewrite-scorecard/blob/main/OPTIMIZER_AUDIT.md)
 - **Install Python package:** `pip install sql-rewrite-scorecard`
-- **GitHub Marketplace Action:** `uses: zuhalsicim/sql-rewrite-scorecard@v1`
+- **GitHub Marketplace Action (`rule01`–`rule15`):** `uses: zuhalsicim/sql-rewrite-scorecard@v1`
 - **Zenodo Archive:** [https://doi.org/10.5281/zenodo.24952531](https://doi.org/10.5281/zenodo.24952531)
 - **Docs & Community:** [Wiki](https://github.com/zuhalsicim/sql-rewrite-scorecard/wiki) · [Discussions](https://github.com/zuhalsicim/sql-rewrite-scorecard/discussions)
+
+## Production Engine & Optimizer Bugs Caught
+
+Differential testing (`engines/compare.py`) and the Lean 4 outer-join audit (`OPTIMIZER_AUDIT.md`) reproduced silent wrong-row bugs in three production SQL engines/optimizers (verified against PostgreSQL 19, DuckDB 2.0.1, and SQLite 3.54.1):
+
+| Engine / Optimizer | Finding | Reference |
+| :--- | :--- | :--- |
+| **`sqlglot` `30.38.0` / `30.41.0`** | 8/8 silent outer-join flips on `NOT NULL` columns (`meta["nonnull"]` not cleared on outer-join nullable side) + 5/1,320 mismatches above `ROLLUP` | [tobymao/sqlglot#9542](https://github.com/tobymao/sqlglot/issues/9542), [tobymao/sqlglot#9562](https://github.com/tobymao/sqlglot/issues/9562) |
+| **`Polars` `2.2.0`** | 33/2,940 wrong-row queries (`join_order` pushes filter onto a dropped column; `HAVING` subquery evaluated before `ROLLUP`/`CUBE` `NULL` total rows) | [engines/README.md](https://github.com/zuhalsicim/sql-rewrite-scorecard/blob/main/engines/README.md) |
+| **`DataFusion` `56.0.0`** | 1/4,040 wrong-row queries (constant `NULL` in `HAVING` pushed below aggregate) | [apache/datafusion#27117](https://github.com/apache/datafusion/pull/27117) |
 
 ## Try It on Your Own Queries
 
@@ -175,6 +185,7 @@ Full 10-rule verdicts, counterexamples, and Lean theorem names are in [SCORECARD
 | `rule05` | `OUTER JOIN ... WHERE r.col <op> ...` | `WHERE` filters a null-producing outer-join column with `=`, `<>`, `!=`, `<`, `<=`, `>`, `>=`, `IN`, `LIKE`, or `BETWEEN` (excluding `IS NULL` and `IS NOT NULL`). | `rule05_unsound_outer_join` |
 | `rule07` | `x NOT IN (a, b, ...)` | A literal `NULL` drops every row. A nullable list column, including one made nullable by an outer join, drops rows where its value is `NULL`. | `rule07_not_in_with_null_always_false`, `rule07_unsound_nullable` |
 | `rule10` | `WHERE x = x` | Column `x` is nullable or null-extended by an outer join. | `rule10_unsound_nullable`, `rule10_sound_not_null` |
+| `rule14` | `SUM(a + b)` | A term is nullable, null-extended by an outer join, or cannot be verified. | Lean theorem not written yet |
 
 ### Action Inputs and Outputs
 
@@ -184,7 +195,7 @@ Full 10-rule verdicts, counterexamples, and Lean theorem names are in [SCORECARD
 | `dialect` | No | `"sqlite"` | How to read the schema file: `sqlite`, or `postgres` for the output of `pg_dump --schema-only`. |
 | `sql-file` | No | `""` | Path to a `.sql` file or a directory of `.sql` files to scan. |
 | `query` | No | `""` | Inline SQL query string to scan instead of `sql-file`. |
-| `rules` | No | `"all"` | Comma-separated rule IDs (`rule01`, `rule02`, `rule04`, `rule05`, `rule07`, `rule10`) or `"all"`. |
+| `rules` | No | `"all"` | Comma-separated rule IDs (`rule01`, `rule02`, `rule04`, `rule05`, `rule07`, `rule10`, `rule12`, `rule14`) or `"all"`. |
 | `fail-on-blocked` | No | `"true"` | Exit non-zero when any SQL rewrite check is blocked. Set to `"false"` for warning mode. |
 
 Outputs: `status` (`passed` or `blocked`), `passed` (`"true"` or `"false"`), `checked_count`, `blocked_count`, and `summary`.
@@ -256,6 +267,14 @@ python3 -m unittest discover -s tests -v
 python3 examples/quickstart.py
 python3 scripts/check_spdx.py
 ```
+
+## Contributors
+
+Thanks to everyone who has added SQL rules, tests, proofs, and examples to this project.
+
+[![Contributors](https://contrib.rocks/image?repo=zuhalsicim/sql-rewrite-scorecard)](https://github.com/zuhalsicim/sql-rewrite-scorecard/graphs/contributors)
+
+If this caught a bug in your queries or you want to help unlock automatic CodeRabbit PR reviews (requires 10 stars), starring the repository helps.
 
 ## Citation and License
 

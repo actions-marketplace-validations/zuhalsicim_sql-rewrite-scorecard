@@ -97,3 +97,20 @@ class Rule10ReportingTests(unittest.TestCase):
                     row = next((line for line in lines if f"`{expression}`" in line), "")
                     proof = f"`{theorem}`" if theorem != "-" else "-"
                     self.assertIn(f"| `rule10` | {proof} |", row)
+
+    def test_case_when_and_having_self_equality(self) -> None:
+        conn = multi_rule_schema_conn()
+        self.addCleanup(conn.close)
+        cases = (
+            ("SELECT CASE WHEN x = x THEN 1 ELSE 0 END FROM m", "m.x", True),
+            ("SELECT CASE WHEN note <> note THEN 1 ELSE 0 END FROM m", "m.note", False),
+            ("SELECT x FROM m GROUP BY x HAVING x = x", "m.x", True),
+            ("SELECT x FROM nullable_t GROUP BY x HAVING x = x", "nullable_t.x", False),
+        )
+        for query, label, allowed in cases:
+            with self.subTest(query=query):
+                findings = scan_sql_text(conn, query, rules="rule10")
+                self.assertEqual(len(findings), 1)
+                self.assertEqual(findings[0].outer_column, label)
+                self.assertEqual(findings[0].allowed, allowed)
+                self.assertEqual(findings[0].rule, "rule10")

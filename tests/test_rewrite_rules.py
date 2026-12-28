@@ -55,14 +55,10 @@ class TestRewriteRules(unittest.TestCase):
     def test_rule02_count_ifnull_with_a_non_null_literal(self) -> None:
         conn = multi_rule_schema_conn()
         try:
-            safe = scan_sql_text(
-                conn, "SELECT COUNT(IFNULL(m.note, '')), COUNT(IFNULL(m.note, 0)) FROM m"
-            )
+            safe = scan_sql_text(conn, "SELECT COUNT(IFNULL(m.note, '')), COUNT(IFNULL(m.note, 0)) FROM m")
             self.assertEqual(safe, [])
 
-            blocked = scan_sql_text(
-                conn, "SELECT COUNT(IFNULL(m.note, NULL)), COUNT(IFNULL(m.note, m.note)) FROM m"
-            )
+            blocked = scan_sql_text(conn, "SELECT COUNT(IFNULL(m.note, NULL)), COUNT(IFNULL(m.note, m.note)) FROM m")
             self.assertEqual(len(blocked), 2)
             self.assertTrue(all(not item.allowed for item in blocked))
             self.assertTrue(all(item.rule == "rule02" for item in blocked))
@@ -108,13 +104,13 @@ class TestRewriteRules(unittest.TestCase):
             self.assertEqual(outer_ext[0].lean_theorem, "rule04_unsound_nullable")
             self.assertIn("outer join", outer_ext[0].reason.lower())
 
-            null_lit = scan_sql_text(conn, "SELECT m.x FROM m WHERE m.x = NULL OR m.x <> NULL")
+            null_lit = scan_sql_text(conn, "SELECT m.x FROM m WHERE m.x = NULL OR m.x <> NULL", rules="rule04")
             self.assertEqual(len(null_lit), 1)
             self.assertFalse(null_lit[0].allowed)
             self.assertEqual(null_lit[0].lean_theorem, "rule04_unsound_nullable")
         finally:
             conn.close()
-    
+
     def test_rule04_negated_equality_complement(self) -> None:
         conn = multi_rule_schema_conn()
         try:
@@ -154,9 +150,7 @@ class TestRewriteRules(unittest.TestCase):
             self.assertEqual(different, [])
 
             # SQL three-valued logic: UNKNOWN remains UNKNOWN under NOT.
-            null_result = conn.execute(
-                "SELECT NULL = 5 OR NOT NULL = 5"
-            ).fetchone()[0]
+            null_result = conn.execute("SELECT NULL = 5 OR NOT NULL = 5").fetchone()[0]
             self.assertIsNone(null_result)
         finally:
             conn.close()
@@ -204,10 +198,7 @@ class TestRewriteRules(unittest.TestCase):
             INSERT INTO m VALUES (1, 5, NULL);
             INSERT INTO r VALUES (1, NULL);
         """)
-        query = (
-            "SELECT s.id FROM s LEFT JOIN m ON s.id = m.id "
-            "WHERE EXISTS (SELECT 1 FROM r WHERE {}) ORDER BY s.id"
-        )
+        query = "SELECT s.id FROM s LEFT JOIN m ON s.id = m.id WHERE EXISTS (SELECT 1 FROM r WHERE {}) ORDER BY s.id"
         self.assertEqual(fetch_rows(conn, query.format("TRUE")), [(1,), (2,)])
         for rule, predicate in (("rule04", "m.x = 5 OR m.x <> 5"), ("rule10", "m.x = m.x")):
             with self.subTest(rule=rule):
@@ -299,17 +290,19 @@ class TestRewriteRules(unittest.TestCase):
             conn.close()
 
     def test_rule07_nullable_list_column_can_drop_a_row(self) -> None:
-        conn = load_db([
-            "CREATE TABLE l (id INT NOT NULL, x INT NOT NULL, n INT)",
-            "INSERT INTO l VALUES (1, 1, 5), (2, 2, NULL)",
-        ])
+        conn = load_db(
+            [
+                "CREATE TABLE l (id INT NOT NULL, x INT NOT NULL, n INT)",
+                "INSERT INTO l VALUES (1, 1, 5), (2, 2, NULL)",
+            ]
+        )
         try:
             original = "SELECT id FROM l WHERE x NOT IN (7) ORDER BY id"
             changed = "SELECT id FROM l WHERE x NOT IN (7, n) ORDER BY id"
             self.assertEqual(fetch_rows(conn, original), [(1,), (2,)])
             self.assertEqual(fetch_rows(conn, changed), [(1,)])
             self.assertEqual(scan_sql_text(conn, original), [])
-            finding, = scan_sql_text(conn, changed)
+            (finding,) = scan_sql_text(conn, changed)
             self.assertFalse(finding.allowed)
             self.assertEqual(finding.rule, "rule07")
             self.assertEqual(finding.lean_theorem, "rule07_unsound_nullable")
@@ -323,12 +316,12 @@ class TestRewriteRules(unittest.TestCase):
         try:
             sql = "SELECT s.id FROM s {} JOIN m AS b ON s.id = b.id WHERE s.id NOT IN (7, (b.x))"
             self.assertEqual(scan_sql_text(conn, sql.format("INNER"), rules="rule07"), [])
-            finding, = scan_sql_text(conn, sql.format("LEFT"), rules="rule07")
+            (finding,) = scan_sql_text(conn, sql.format("LEFT"), rules="rule07")
             self.assertFalse(finding.allowed)
             self.assertIn("b.x", finding.reason)
             self.assertIn("outer join", finding.reason)
             mixed = "SELECT m.x FROM m WHERE m.x NOT IN (m.note, NULL)"
-            literal, = scan_sql_text(conn, mixed)
+            (literal,) = scan_sql_text(conn, mixed)
             self.assertEqual(literal.lean_theorem, "rule07_not_in_with_null_always_false")
         finally:
             conn.close()
@@ -453,8 +446,7 @@ class TestRewriteRules(unittest.TestCase):
 
             outer_in = scan_sql_text(
                 conn,
-                "SELECT s.id FROM s LEFT JOIN m ON s.id = m.id "
-                "WHERE m.x IN (1, 2) OR m.x NOT IN (1, 2)",
+                "SELECT s.id FROM s LEFT JOIN m ON s.id = m.id WHERE m.x IN (1, 2) OR m.x NOT IN (1, 2)",
                 rules="rule04",
             )
             self.assertEqual(len(outer_in), 1)
@@ -490,8 +482,7 @@ class TestRewriteRules(unittest.TestCase):
             self.assertEqual(
                 scan_sql_text(
                     conn,
-                    "SELECT m.x FROM m WHERE m.x IN (SELECT id FROM m) "
-                    "OR m.x NOT IN (SELECT id FROM m)",
+                    "SELECT m.x FROM m WHERE m.x IN (SELECT id FROM m) OR m.x NOT IN (SELECT id FROM m)",
                     rules="rule04",
                 ),
                 [],
@@ -514,7 +505,10 @@ class TestRewriteRules(unittest.TestCase):
             self.assertFalse(nested_r7[0].allowed)
             self.assertEqual(nested_r7[0].lean_theorem, "rule07_not_in_with_null_always_false")
 
-            self.assertEqual(scan_sql_text(conn, "SELECT COUNT(*) FROM m HAVING x = x"), [])
+            having_self = scan_sql_text(conn, "SELECT COUNT(*) FROM m HAVING x = x")
+            self.assertEqual(len(having_self), 1)
+            self.assertTrue(having_self[0].allowed)
+            self.assertEqual(having_self[0].display_expression(), "m.x = m.x")
             self.assertEqual(scan_sql_text(conn, "SELECT COUNT(*) FROM m HAVING x = 1 OR x <> 1"), [])
 
             r1_coll = scan_sql_text(conn, "SELECT a FROM t_bin WHERE a NOT IN (SELECT b FROM t_nc)", rules="rule01")
@@ -546,6 +540,55 @@ class TestRewriteRules(unittest.TestCase):
             cte_shadow = scan_sql_text(conn, "WITH s AS (SELECT * FROM m) SELECT COUNT(s.x) FROM s", rules="rule02")
             self.assertEqual(len(cte_shadow), 1)
             self.assertTrue(cte_shadow[0].allowed)
+        finally:
+            conn.close()
+
+    def test_rule15_is_distinct_from_nullable_outer_join_and_null_checks(self) -> None:
+        conn = multi_rule_schema_conn()
+        try:
+            for predicate in ("r.opt IS NOT r.y", "r.opt IS r.y", "r.y IS NOT r.opt", "r.y IS r.opt"):
+                nullable = scan_sql_text(
+                    conn,
+                    f"SELECT r.opt FROM r WHERE {predicate}",
+                    rules="rule15",
+                )
+                with self.subTest(predicate=predicate):
+                    self.assertEqual(len(nullable), 1)
+                    self.assertFalse(nullable[0].allowed)
+                    self.assertEqual(nullable[0].rule, "rule15")
+                    self.assertEqual(nullable[0].lean_theorem, "")
+                    self.assertIn("nullable", nullable[0].reason.lower())
+
+            for predicate, display in (
+                ("l.id IS NOT rr.y", "l.id IS NOT rr.y"),
+                ("l.id IS rr.y", "l.id IS rr.y"),
+            ):
+                sound = scan_sql_text(
+                    conn,
+                    f"SELECT l.id FROM s AS l INNER JOIN r AS rr ON l.id = rr.y WHERE {predicate}",
+                    rules="rule15",
+                )
+                self.assertEqual(len(sound), 1)
+                self.assertTrue(sound[0].allowed)
+                self.assertEqual(sound[0].rule, "rule15")
+                self.assertEqual(sound[0].lean_theorem, "")
+                self.assertEqual(sound[0].display_expression(), display)
+
+            outer_join = scan_sql_text(
+                conn,
+                "SELECT s.id FROM s LEFT JOIN m ON s.id = m.id WHERE m.x IS m.x",
+                rules="rule15",
+            )
+            self.assertEqual(len(outer_join), 1)
+            self.assertFalse(outer_join[0].allowed)
+            self.assertIn("outer join", outer_join[0].reason.lower())
+
+            for sql in (
+                "SELECT m.x FROM m WHERE m.x IS NULL",
+                "SELECT m.x FROM m WHERE m.x IS NOT NULL",
+            ):
+                with self.subTest(sql=sql):
+                    self.assertEqual(scan_sql_text(conn, sql, rules="rule15"), [])
         finally:
             conn.close()
 
@@ -584,6 +627,40 @@ class TestRewriteRules(unittest.TestCase):
             self.assertTrue(all(item.lean_theorem == "rule12_unsound_nullable" for item in expr_blocked))
 
             ignored = scan_sql_text(conn, "SELECT AVG(DISTINCT m.note), AVG(1) FROM m")
+            self.assertEqual(ignored, [])
+        finally:
+            conn.close()
+
+    def test_rule14_sum_of_addition(self) -> None:
+        conn = multi_rule_schema_conn()
+        try:
+            sound = scan_sql_text(conn, "SELECT SUM(m.x + m.id) FROM m", rules="rule14")
+            self.assertEqual(len(sound), 1)
+            self.assertTrue(sound[0].allowed)
+            self.assertEqual(sound[0].rule, "rule14")
+            self.assertEqual(sound[0].lean_theorem, "")
+            self.assertEqual(sound[0].display_expression(), "SUM(m.x + m.id)")
+
+            nullable = scan_sql_text(conn, "SELECT SUM(m.x + m.note) FROM m", rules="rule14")
+            self.assertEqual(len(nullable), 1)
+            self.assertFalse(nullable[0].allowed)
+            self.assertIn("m.note is nullable", nullable[0].reason)
+
+            outer_ext = scan_sql_text(conn, "SELECT SUM(s.id + m.x) FROM s LEFT JOIN m ON s.id = m.id", rules="rule14")
+            self.assertEqual(len(outer_ext), 1)
+            self.assertFalse(outer_ext[0].allowed)
+            self.assertIn("outer join", outer_ext[0].reason)
+
+            hidden = scan_sql_text(conn, "WITH c AS (SELECT x FROM m) SELECT SUM(c.x + c.x) FROM c", rules="rule14")
+            self.assertEqual(len(hidden), 1)
+            self.assertFalse(hidden[0].allowed)
+
+            blocked = scan_sql_text(conn, "SELECT SUM(m.x * 2 + 1), SUM((m.x + m.note) + 1) FROM m", rules="rule14")
+            self.assertEqual([item.allowed for item in blocked], [False, False])
+
+            ignored = scan_sql_text(
+                conn, "SELECT SUM(m.note), SUM(+m.note), SUM(DISTINCT m.x + m.note), SUM(1 + 2) FROM m", rules="rule14"
+            )
             self.assertEqual(ignored, [])
         finally:
             conn.close()

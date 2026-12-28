@@ -462,7 +462,7 @@ def check_rule10_self_equality(
     findings: list[QueryFinding] = []
     for atom in collect_atomic_predicates(clause_tokens):
         comp = parse_simple_comparison(atom)
-        if comp is None or comp[1] not in ("=", ">=", "<="):
+        if comp is None or comp[1] not in ("=", ">=", "<=", "!=", "<>"):
             continue
         lhs, _, rhs = comp
         lhs_ref = is_shadowed_bool_column(lhs, node, tables, columns) or parse_bare_column_ref(lhs)

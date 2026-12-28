@@ -11,6 +11,7 @@ from sql_rewrite_scorecard.ast_visitors import extract_lhs_column_ref, parse_bar
 from sql_rewrite_scorecard.models import JoinNode, QueryFinding, Token
 from sql_rewrite_scorecard.nullability import (
     binding_scope,
+    classify_operand,
     find_null_extended_ref,
     inspect_column_nullability,
     is_nonnull_literal,
@@ -498,6 +499,136 @@ def check_rule12_avg(
     return findings
 
 
+def _parse_is_distinct_predicate(
+    tokens: list[Token],
+) -> tuple[list[Token], str, list[Token]] | None:
+    unwrapped = unwrap_parens(tokens)
+    if not unwrapped:
+        return None
+
+    depth = 0
+    case_nesting = 0
+    is_positions: list[int] = []
+    for idx in range(len(unwrapped)):
+        if is_punct(unwrapped, idx, "("):
+            depth += 1
+        elif is_punct(unwrapped, idx, ")"):
+            depth = max(0, depth - 1)
+        elif depth == 0:
+            if is_word(unwrapped, idx, "CASE"):
+                case_nesting += 1
+            elif is_word(unwrapped, idx, "END"):
+                case_nesting = max(0, case_nesting - 1)
+            elif case_nesting == 0 and is_word(unwrapped, idx, "IS"):
+                is_positions.append(idx)
+
+    if len(is_positions) != 1:
+        return None
+    idx = is_positions[0]
+    if idx == 0 or idx == len(unwrapped) - 1:
+        return None
+
+    if is_word(unwrapped, idx + 1, "NULL"):
+        return None
+    if is_word(unwrapped, idx + 1, "NOT") and is_word(unwrapped, idx + 2, "NULL"):
+        return None
+
+    if is_word(unwrapped, idx + 1, "NOT"):
+        if idx + 2 >= len(unwrapped):
+            return None
+        lhs = unwrapped[:idx]
+        rhs = unwrapped[idx + 2 :]
+        op = "IS NOT"
+    else:
+        lhs = unwrapped[:idx]
+        rhs = unwrapped[idx + 1 :]
+        op = "IS"
+    if not lhs or not rhs:
+        return None
+    return lhs, op, rhs
+
+
+def check_rule15_is_distinct_from(
+    conn: sqlite3.Connection,
+    where_tokens: list[Token],
+    node: JoinNode,
+    tables: dict[str, str],
+    columns: dict[str, dict[str, str]],
+    *,
+    source: str,
+    stmt_index: int,
+    line: int,
+    stmt_sql: str,
+) -> list[QueryFinding]:
+    """Check Rule 15: SQLite IS/IS NOT null-safe comparison rewrites."""
+    findings: list[QueryFinding] = []
+    for atom in collect_atomic_predicates(where_tokens):
+        parsed = _parse_is_distinct_predicate(atom)
+        if parsed is None:
+            continue
+        lhs, op, rhs = parsed
+        lhs_kind, lhs_key, lhs_info = classify_operand(lhs, conn, node, tables, columns)
+        rhs_kind, rhs_key, rhs_info = classify_operand(rhs, conn, node, tables, columns)
+
+        operand_labels: list[str] = []
+        block_reasons: list[str] = []
+        for kind, key, info in ((lhs_kind, lhs_key, lhs_info), (rhs_kind, rhs_key, rhs_info)):
+            if kind == "LIT":
+                operand_labels.append(key)
+                continue
+            if kind == "NULL":
+                operand_labels.append("NULL")
+                block_reasons.append("NULL operand may change the rewrite")
+                continue
+            if kind == "EXPR":
+                operand_labels.append(key)
+                block_reasons.append(f"{key} is an expression whose non-nullability cannot be verified")
+                continue
+            if info is None:
+                operand_labels.append(key)
+                block_reasons.append(f"{key} could not be verified")
+                continue
+            operand_labels.append(info.label)
+            if info.error is not None:
+                block_reasons.append(info.error.removeprefix("Blocked: ").rstrip("."))
+            elif not info.is_not_null:
+                block_reasons.append(f"{info.label} is nullable")
+            elif info.is_null_extended:
+                block_reasons.append(f"{info.label} can be null-extended by an outer join")
+
+        lhs_label, rhs_label = operand_labels
+        if op == "IS NOT":
+            rewrite = f"{lhs_label} <> {rhs_label}"
+        else:
+            rewrite = f"{lhs_label} = {rhs_label}"
+
+        if block_reasons:
+            allowed = False
+            reason = f"Blocked: {'; '.join(block_reasons)}; {rewrite} is not equivalent."
+        else:
+            allowed = True
+            reason = (
+                f"Allowed: {lhs_label} and {rhs_label} are NOT NULL and not null-extended "
+                f"by an outer join; {rewrite} is equivalent."
+            )
+        findings.append(
+            QueryFinding(
+                source=source,
+                statement_index=stmt_index,
+                line=line,
+                outer_column=lhs_label,
+                inner_column=rhs_label,
+                allowed=allowed,
+                reason=reason,
+                query=stmt_sql,
+                rule="rule15",
+                lean_theorem="",
+                display_operator=op,
+            )
+        )
+    return findings
+
+
 __all__ = [
     "allow_not_in_to_not_exists",
     "check_rule02_count",
@@ -506,6 +637,7 @@ __all__ = [
     "check_rule07_not_in_null_list",
     "check_rule10_self_equality",
     "check_rule12_avg",
+    "check_rule15_is_distinct_from",
     "evaluate_not_in_site",
     "rule01_theorem",
 ]
