@@ -77,16 +77,25 @@ jobs:
       - name: Install package, lint, dead code, duplication, SPDX, typos, and zizmor
         run: |
           pip install -e .
-          pip install ruff==0.17.6 vulture==2.16 pylint==3.3.7 zizmor==1.33.1 typos==1.53.0
+          pip install ruff==0.17.6 vulture==2.16 pylint==3.3.7 zizmor==1.33.1 typos==1.53.0 coverage==7.6.12
           sql-rewrite-gate --help >/dev/null
           python scripts/check_spdx.py
           python scripts/check_repo_rules.py
           python examples/quickstart.py
+          coverage run --source=src/sql_rewrite_scorecard -m unittest discover -s tests
+          coverage xml -o coverage.xml
           ruff check .
           vulture
           pylint --disable=all --enable=duplicate-code --fail-on=R0801 --min-similarity-lines=8 src/sql_rewrite_scorecard optimizer_audit.py schema_gate.py
           typos
           zizmor .github/workflows
+
+      - name: Upload coverage report to Codecov
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
+        with:
+          files: coverage.xml
+          fail_ci_if_error: false
+          token: ${{ secrets.CODECOV_TOKEN }}
 
   python-versions:
     name: Tests on Python ${{ matrix.python }}, ${{ matrix.os }}

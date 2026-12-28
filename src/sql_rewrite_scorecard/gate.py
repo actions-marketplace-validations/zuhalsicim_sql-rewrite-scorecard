@@ -13,6 +13,7 @@ from pathlib import Path
 from sql_rewrite_scorecard.ast_visitors import (
     analyze_query_tokens,
     collect_not_in_sites,
+    extract_join_on_clauses,
     has_not_in_tokens,
     parse_with_clauses,
     split_compound_branches,
@@ -121,6 +122,11 @@ def _scan_block_extra_rules(
             if active_rules & frozenset({"rule04", "rule05", "rule10", "rule15", "rule16"})
             else []
         )
+        join_on_clauses = (
+            extract_join_on_clauses(branch_unwrapped)
+            if active_rules & frozenset({"rule10", "rule15", "rule16"})
+            else []
+        )
         if "rule04" in active_rules:
             for clause in where_clauses:
                 findings.extend(check_rule04_expr(conn, clause, scope, tables, columns, **ctx))
@@ -133,15 +139,17 @@ def _scan_block_extra_rules(
             findings.extend(check_rule09_coalesce_add(conn, branch_unwrapped, node, tables, columns, **ctx))
         if "rule10" in active_rules:
             self_equality_clauses = list(where_clauses)
+            self_equality_clauses.extend(join_on_clauses)
             self_equality_clauses.extend(extract_clause_slices(branch_unwrapped, frozenset({"HAVING"})))
             self_equality_clauses.extend(extract_case_when_predicates(branch_unwrapped))
             for clause in self_equality_clauses:
                 findings.extend(check_rule10_self_equality(conn, clause, scope, tables, columns, **ctx))
         if "rule15" in active_rules:
-            for clause in where_clauses:
+            for clause in (*where_clauses, *join_on_clauses):
                 findings.extend(check_rule15_is_distinct_from(conn, clause, scope, tables, columns, **ctx))
         if "rule16" in active_rules:
             null_cmp_clauses = list(where_clauses)
+            null_cmp_clauses.extend(join_on_clauses)
             null_cmp_clauses.extend(extract_clause_slices(branch_unwrapped, frozenset({"HAVING"})))
             null_cmp_clauses.extend(extract_case_when_predicates(branch_unwrapped))
             for clause in null_cmp_clauses:

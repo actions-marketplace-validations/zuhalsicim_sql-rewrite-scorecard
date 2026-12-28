@@ -15,6 +15,7 @@ from pathlib import Path
 from sql_rewrite_scorecard.gate import scan_sql_path, scan_sql_text
 from sql_rewrite_scorecard.models import SUPPORTED_RULES, ScanReport, parse_rules
 from sql_rewrite_scorecard.nullability import SCHEMA_DIALECTS, load_schema_connection
+from sql_rewrite_scorecard.sarif import format_sarif
 
 
 def _escape_md_cell(text: str) -> str:
@@ -115,11 +116,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
             f"Comma-separated list of rules to run or 'all' (supported: {', '.join(SUPPORTED_RULES)}; default: all)."
         ),
     )
-    parser.add_argument(
-        "--json",
-        action="store_true",
-        help="Emit structured JSON output.",
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument(
+        "--format", choices=("text", "json", "sarif"), default="text", help="Report format (default: text)."
     )
+    output.add_argument("--json", dest="format", action="store_const", const="json", help="Alias for --format json.")
     parser.add_argument(
         "--github-output",
         action="store_true",
@@ -167,7 +168,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     report = ScanReport(tuple(findings))
 
-    if args.json:
+    if args.format == "sarif":
+        print(format_sarif(report))
+    elif args.format == "json":
         print(json.dumps(report.to_dict(), indent=2))
     else:
         print(format_text_report(report))

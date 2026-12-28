@@ -6,6 +6,7 @@
   <a href="https://github.com/marketplace/actions/sql-3vl-rewrite-guard"><img src="https://img.shields.io/badge/GitHub%20Marketplace-SQL%203VL%20Rewrite%20Guard-blue?logo=github" alt="GitHub Marketplace"></a>
   <a href="https://github.com/zuhalsicim/sql-rewrite-scorecard/releases/latest"><img src="https://img.shields.io/github/v/release/zuhalsicim/sql-rewrite-scorecard" alt="Latest Release"></a>
   <a href="https://github.com/zuhalsicim/sql-rewrite-scorecard/actions/workflows/ci.yml"><img src="https://github.com/zuhalsicim/sql-rewrite-scorecard/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://codecov.io/gh/zuhalsicim/sql-rewrite-scorecard"><img src="https://codecov.io/gh/zuhalsicim/sql-rewrite-scorecard/graph/badge.svg" alt="Codecov"></a>
   <a href="https://github.com/zuhalsicim/sql-rewrite-scorecard/blob/main/SqlScorecard/AxiomsCheck.lean"><img src="https://img.shields.io/badge/Lean_4.36.0-0_sorry-1B6B73.svg" alt="Lean 4.36.0, 0 sorry"></a>
   <a href="https://doi.org/10.5281/zenodo.24952531"><img src="https://zenodo.org/badge/DOI/10.5281/zenodo.24952531.svg" alt="DOI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-1B6B73.svg" alt="License: Apache-2.0"></a>
@@ -60,6 +61,8 @@ sql-rewrite-gate --schema schema.sql --dialect postgres --sql-file queries/
 [BLOCK] [rule01] queries/inactive.sql:1 (customers.id NOT IN orders.customer_id): Blocked: orders.customer_id is
 nullable; NOT IN to NOT EXISTS is unsound under SQL three-valued logic. [rule01_unsound_nullable]
 ```
+To export blocked findings for GitHub Code Scanning, run `sql-rewrite-gate --schema schema.sql --sql-file queries/ --format sarif > results.sarif`. Use repository-relative paths for source links. Inline queries use `inline.sql`. Blocked queries still exit with status 1 unless you pass `--warn-only`. The default is `--format text`, and `--json` remains an alias for `--format json`.
+
 
 For MySQL or MariaDB, export the schema without rows and select the MySQL reader:
 
@@ -275,6 +278,17 @@ Thanks to everyone who has added SQL rules, tests, proofs, and examples to this 
 [![Contributors](https://contrib.rocks/image?repo=zuhalsicim/sql-rewrite-scorecard)](https://github.com/zuhalsicim/sql-rewrite-scorecard/graphs/contributors)
 
 If this caught a bug in your queries or you want to help unlock automatic CodeRabbit PR reviews (requires 10 stars), starring the repository helps.
+
+## Related Verification and Scientific Tools
+
+| Repository | What it checks or simulates | Live / Docs |
+| :--- | :--- | :--- |
+| [invaria](https://github.com/zuhalsicim/invaria) | Python verification library catching silent float32/bf16/TF32, conservation, adjoint, and statistical-power failures (`SARIF 2.1.0`, `SimulationDAG`) | [Blackwell sm_120 Atlas](https://zuhalsicimkaradavut.com/blackwell-atlas/) |
+| [vericore](https://github.com/zuhalsicim/vericore) | Zero-dependency verification kernel pairing 861 constructive Lean 4 theorems with 13 safe Rust crates and a C11/C++20 header | [Interactive Lab](https://zuhalsicimkaradavut.com/vericore/) |
+| [tenant-guard](https://github.com/zuhalsicim/tenant-guard) | PostgreSQL 16 Row-Level Security (`FORCE ROW LEVEL SECURITY`) + Keycloak JWKS multi-tenant isolation harness (0/252 leaks) | [Repo](https://github.com/zuhalsicim/tenant-guard) |
+| [when-tests-pass](https://github.com/zuhalsicim/when-tests-pass) | Interactive Rust-to-WASM invariant mysteries and `pytest --invariants` checks for bugs that survive green CI | [Browser Bench](https://zuhalsicimkaradavut.com/when-tests-pass/) |
+| [tunnel-taught](https://github.com/zuhalsicim/tunnel-taught) | 2D/3D lattice-Boltzmann wind tunnel on NVIDIA Warp and browser WebGPU (`arXiv:2612.35076`) | [Play in Browser](https://zuhalsicimkaradavut.com/tunnel-taught/) |
+| [prob-consistency-guard](https://github.com/zuhalsicim/prob-consistency-guard) | Exact 128-bit rational probability interval propagator in zero-unsafe Rust with 71 constructive Lean 4 proofs | [Repo](https://github.com/zuhalsicim/prob-consistency-guard) |
 
 ## Citation and License
 

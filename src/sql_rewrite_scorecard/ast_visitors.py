@@ -19,6 +19,7 @@ from sql_rewrite_scorecard.subquery_sites import (
     split_compound_branches,
 )
 from sql_rewrite_scorecard.tokens import (
+    CLAUSE_STOP_KEYWORDS,
     FROM_STOP_KEYWORDS,
     NON_ALIAS_KEYWORDS,
     find_matching_paren,
@@ -27,6 +28,8 @@ from sql_rewrite_scorecard.tokens import (
     is_word,
     unwrap_parens,
 )
+
+_ON_STOP_KEYWORDS = CLAUSE_STOP_KEYWORDS | frozenset({"VALUES", "SET"})
 
 
 def parse_optional_alias(tokens: list[Token], idx: int) -> tuple[str | None, int]:
@@ -67,6 +70,27 @@ def parse_join_op(tokens: list[Token], idx: int) -> tuple[str | None, int]:
     return None, idx
 
 
+def _find_join_on_end(tokens: list[Token], on_idx: int, end: int) -> int:
+    """Return the token index where a JOIN ... ON predicate starting at on_idx ends."""
+    pos = on_idx + 1
+    depth = 0
+    while pos < end:
+        if is_punct(tokens, pos, "("):
+            depth += 1
+        elif is_punct(tokens, pos, ")"):
+            if depth == 0:
+                break
+            depth -= 1
+        elif depth == 0:
+            if is_punct(tokens, pos, ";") or is_word(tokens, pos, *_ON_STOP_KEYWORDS):
+                break
+            next_op, _ = parse_join_op(tokens, pos)
+            if next_op is not None:
+                break
+        pos += 1
+    return pos
+
+
 def skip_join_condition(tokens: list[Token], idx: int, end: int) -> int:
     if idx < end and is_word(tokens, idx, "USING"):
         if idx + 1 < end and is_punct(tokens, idx + 1, "("):
@@ -74,24 +98,37 @@ def skip_join_condition(tokens: list[Token], idx: int, end: int) -> int:
             return pos
         return idx + 1
     if idx < end and is_word(tokens, idx, "ON"):
-        pos = idx + 1
-        depth = 0
-        while pos < end:
-            if is_punct(tokens, pos, "("):
-                depth += 1
-            elif is_punct(tokens, pos, ")"):
-                if depth == 0:
-                    break
-                depth -= 1
-            elif depth == 0:
-                if is_punct(tokens, pos, ";") or is_word(tokens, pos, *FROM_STOP_KEYWORDS):
-                    break
-                next_op, _ = parse_join_op(tokens, pos)
-                if next_op is not None:
-                    break
-            pos += 1
-        return pos
+        return _find_join_on_end(tokens, idx, end)
     return idx
+
+
+def extract_join_on_clauses(tokens: list[Token]) -> list[list[Token]]:
+    """Extract top-level JOIN ... ON predicate token slices, stopping at join/clause boundaries."""
+    clauses: list[list[Token]] = []
+    pos, end, depth, expecting_on = 0, len(tokens), 0, False
+    while pos < end:
+        if is_punct(tokens, pos, "("):
+            depth += 1
+        elif is_punct(tokens, pos, ")"):
+            depth = max(0, depth - 1)
+        elif depth == 0:
+            if is_word(tokens, pos, *CLAUSE_STOP_KEYWORDS) or is_punct(tokens, pos, ";"):
+                expecting_on = False
+            elif (join := parse_join_op(tokens, pos))[0] is not None and not is_punct(tokens, pos, ","):
+                expecting_on = True
+                pos = join[1]
+                continue
+            elif expecting_on and is_word(tokens, pos, "USING"):
+                expecting_on = False
+            elif expecting_on and is_word(tokens, pos, "ON"):
+                clause_end = _find_join_on_end(tokens, pos, end)
+                if clause_end > pos + 1:
+                    clauses.append(tokens[pos + 1 : clause_end])
+                expecting_on = False
+                pos = clause_end
+                continue
+        pos += 1
+    return clauses
 
 
 def _collect_not_in_subqueries(

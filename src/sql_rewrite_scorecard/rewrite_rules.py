@@ -30,6 +30,7 @@ from sql_rewrite_scorecard.tokens import (
     collect_atomic_predicates,
     find_matching_paren,
     format_tokens,
+    is_function_call,
     is_is_null_predicate,
     is_null_literal,
     is_punct,
@@ -95,7 +96,7 @@ def check_rule02_count(
             if is_subquery_tokens(branch_tokens[idx + 1 : close_idx]):
                 idx = close_idx + 1
                 continue
-        if idx + 1 < end and is_word(branch_tokens, idx, "COUNT") and is_punct(branch_tokens, idx + 1, "("):
+        if is_function_call(branch_tokens, idx, "COUNT"):
             close_idx = find_matching_paren(branch_tokens, idx + 1)
             arg_tokens = branch_tokens[idx + 2 : close_idx]
             idx = close_idx + 1
@@ -408,7 +409,7 @@ def check_rule12_avg(
             if is_subquery_tokens(branch_tokens[idx + 1 : close_idx]):
                 idx = close_idx + 1
                 continue
-        if idx + 1 < end and is_word(branch_tokens, idx, "AVG") and is_punct(branch_tokens, idx + 1, "("):
+        if is_function_call(branch_tokens, idx, "AVG"):
             close_idx = find_matching_paren(branch_tokens, idx + 1)
             arg_tokens = branch_tokens[idx + 2 : close_idx]
             idx = close_idx + 1

@@ -62,31 +62,9 @@ LHS_BOUNDARY_WORDS = frozenset(
         "ALL",
     }
 )
-LITERAL_KEYWORDS = frozenset(
-    {
-        "NULL",
-        "TRUE",
-        "FALSE",
-        "CURRENT_DATE",
-        "CURRENT_TIME",
-        "CURRENT_TIMESTAMP",
-    }
-)
+LITERAL_KEYWORDS = frozenset({"NULL", "TRUE", "FALSE", "CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP"})
 CLAUSE_STOP_KEYWORDS = frozenset(
-    {
-        "WHERE",
-        "GROUP",
-        "HAVING",
-        "WINDOW",
-        "ORDER",
-        "LIMIT",
-        "UNION",
-        "INTERSECT",
-        "EXCEPT",
-        "FETCH",
-        "OFFSET",
-        "FOR",
-    }
+    {"WHERE", "GROUP", "HAVING", "WINDOW", "ORDER", "LIMIT", "UNION", "INTERSECT", "EXCEPT", "FETCH", "OFFSET", "FOR"}
 )
 COMPARISON_OPS = frozenset({"=", "<>", "!=", "<", "<=", ">", ">="})
 FLIPPED_OPS: dict[str, str] = {
@@ -154,6 +132,14 @@ def is_word(tokens: list[Token], idx: int, *words: str) -> bool:
 
 def is_punct(tokens: list[Token], idx: int, ch: str) -> bool:
     return idx < len(tokens) and tokens[idx] == ("PUNCT", ch)
+
+
+def is_function_call(tokens: list[Token], idx: int, name: str) -> bool:
+    """Recognize a quoted or unquoted function name followed by an opening parenthesis."""
+    if not 0 <= idx < len(tokens):
+        return False
+    kind, value = tokens[idx]
+    return kind in ("WORD", "IDENT") and value.upper() == name.upper() and is_punct(tokens, idx + 1, "(")
 
 
 def find_matching_paren(tokens: list[Token], open_idx: int) -> int:
@@ -258,6 +244,16 @@ def split_top_level_commas(tokens: list[Token]) -> list[list[Token]]:
     return [item for item in items if item]
 
 
+def _is_join_boundary(tokens: list[Token], pos: int) -> bool:
+    if is_word(tokens, pos, "NATURAL"):
+        pos += 1
+    if is_word(tokens, pos, "LEFT", "RIGHT", "FULL"):
+        pos += 1 + int(is_word(tokens, pos + 1, "OUTER"))
+    elif is_word(tokens, pos, "INNER", "CROSS"):
+        pos += 1
+    return is_word(tokens, pos, "JOIN")
+
+
 def extract_clause_slices(tokens: list[Token], target_keywords: frozenset[str]) -> list[list[Token]]:
     clauses: list[list[Token]] = []
     pos = 0
@@ -273,6 +269,7 @@ def extract_clause_slices(tokens: list[Token], target_keywords: frozenset[str]) 
             pos += 1
             continue
         if depth == 0 and tokens[pos][0] == "WORD" and tokens[pos][1].upper() in target_keywords:
+            stop_at_join = tokens[pos][1].upper() == "ON"
             clause_start = pos + 1
             pos = clause_start
             inner_depth = 0
@@ -283,7 +280,11 @@ def extract_clause_slices(tokens: list[Token], target_keywords: frozenset[str]) 
                     if inner_depth == 0:
                         break
                     inner_depth -= 1
-                elif inner_depth == 0 and (is_punct(tokens, pos, ";") or is_word(tokens, pos, *CLAUSE_STOP_KEYWORDS)):
+                elif inner_depth == 0 and (
+                    is_punct(tokens, pos, ";")
+                    or is_word(tokens, pos, *CLAUSE_STOP_KEYWORDS)
+                    or (stop_at_join and _is_join_boundary(tokens, pos))
+                ):
                     break
                 pos += 1
             clause_tokens = tokens[clause_start:pos]
