@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Tautology rewrite checks for Rule 4 (x = c OR x <> c) and Rule 10 (x = x)."""
-
 from __future__ import annotations
 
 import sqlite3
@@ -15,6 +14,7 @@ from sql_rewrite_scorecard.nullability import (
     inspect_column_nullability,
     is_shadowed_bool_column,
 )
+from sql_rewrite_scorecard.rule04_between import check_rule04_between
 from sql_rewrite_scorecard.tokens import (
     collect_atomic_predicates,
     format_tokens,
@@ -53,9 +53,6 @@ def _rule04_swapped_collation_reason(
             f"{right_info.label} is {right_coll})"
         )
     return None
-
-
-
 
 def _parse_rule04_in_predicate(
     tokens: list[Token],
@@ -128,7 +125,6 @@ def _parse_rule04_in_predicate(
 
     # IN-list order and duplicate entries do not change SQL membership semantics.
     return negated, (column[0], column[1]), tuple(sorted(set(values))), column
-
 
 def check_rule04_expr(
     conn: sqlite3.Connection,
@@ -395,6 +391,9 @@ def check_rule04_expr(
                     )
                 )
                 break
+        
+        findings.extend(check_rule04_between(
+            conn, or_parts, node, tables, columns, source=source, stmt_index=stmt_index, line=line, stmt_sql=stmt_sql,))
 
         for part in or_parts:
             findings.extend(
@@ -444,7 +443,6 @@ def check_rule04_expr(
             stmt_sql=stmt_sql,
         )
     return findings
-
 
 def check_rule10_self_equality(
     conn: sqlite3.Connection,

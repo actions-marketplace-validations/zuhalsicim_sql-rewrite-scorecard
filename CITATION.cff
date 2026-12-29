@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-title: "SQL Rewrite Soundness Scorecard: Constructive Lean 4 Verification of 10 SQL Rewrites under Kleene Three-Valued Logic"
+title: "SQL Rewrite Soundness Scorecard: Constructive Lean 4 Verification of 16 SQL Rewrites under Kleene Three-Valued Logic"
 message: "If you use this verification suite or scorecard in your work, please cite it using the metadata below."
 type: software
 authors:
@@ -7,8 +7,8 @@ authors:
     given-names: "Zuhal"
     orcid: "https://orcid.org/0009-0008-0228-3282"
     website: "https://zuhalsicimkaradavut.com"
-version: "1.4.1"
-date-released: "2026-12-25"
+version: "1.9.0"
+date-released: "2026-12-29"
 doi: "10.5281/zenodo.24952531"
 license: "Apache-2.0"
 repository-code: "https://github.com/zuhalsicim/sql-rewrite-scorecard"
@@ -20,4 +20,4 @@ keywords:
   - Kleene three-valued logic
   - query optimization
   - database theory
-abstract: "A standalone, constructive Lean 4.36.0 formalization of Kleene strong three-valued logic and SQL operators, providing machine-checked soundness proofs, counterexamples, zero-dependency Python schema gates, and empirical engine audits for 10 SQL query rewrite rules with zero sorry and zero Classical.choice. Includes a random comparison of five SQL engines on questions about NULL and a study of 16 language models."
+abstract: "A standalone, constructive Lean 4.36.0 formalization of Kleene strong three-valued logic and SQL operators, providing machine-checked soundness proofs, counterexamples, zero-dependency Python schema gates (12 schema-gated rules + 4 unconditional equivalences across 16 rules with SARIF 2.1.0 output), and empirical engine audits with zero sorry and zero Classical.choice. Includes a random comparison of five SQL engines on questions about NULL and a study of 16 language models."

@@ -57,5 +57,13 @@ open SqlScorecard
 #print axioms rule12_unsound_nullable
 #print axioms rule12_sound_not_null
 
+#print axioms rule14_unsound_nullable
+#print axioms rule14_sound_not_null
+
+#print axioms rule15_distinct_unsound_nullable
+#print axioms rule15_not_distinct_unsound_nullable
+#print axioms rule15_distinct_sound_not_null
+#print axioms rule15_not_distinct_sound_not_null
+
 #print axioms countZero_unsound_inner_join
 #print axioms countZero_sound_left_join

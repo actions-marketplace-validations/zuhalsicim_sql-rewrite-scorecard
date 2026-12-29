@@ -3,6 +3,7 @@
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18874/badge)](https://www.bestpractices.dev/projects/18874)
 
 <p>
+  <a href="https://github.com/zuhalsicim/sql-rewrite-scorecard/stargazers"><img src="https://img.shields.io/github/stars/zuhalsicim/sql-rewrite-scorecard?style=social" alt="GitHub Stars"></a>
   <a href="https://github.com/marketplace/actions/sql-3vl-rewrite-guard"><img src="https://img.shields.io/badge/GitHub%20Marketplace-SQL%203VL%20Rewrite%20Guard-blue?logo=github" alt="GitHub Marketplace"></a>
   <a href="https://github.com/zuhalsicim/sql-rewrite-scorecard/releases/latest"><img src="https://img.shields.io/github/v/release/zuhalsicim/sql-rewrite-scorecard" alt="Latest Release"></a>
   <a href="https://github.com/zuhalsicim/sql-rewrite-scorecard/actions/workflows/ci.yml"><img src="https://github.com/zuhalsicim/sql-rewrite-scorecard/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
@@ -10,6 +11,7 @@
   <a href="https://github.com/zuhalsicim/sql-rewrite-scorecard/blob/main/SqlScorecard/AxiomsCheck.lean"><img src="https://img.shields.io/badge/Lean_4.36.0-0_sorry-1B6B73.svg" alt="Lean 4.36.0, 0 sorry"></a>
   <a href="https://doi.org/10.5281/zenodo.24952531"><img src="https://zenodo.org/badge/DOI/10.5281/zenodo.24952531.svg" alt="DOI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-1B6B73.svg" alt="License: Apache-2.0"></a>
+  <a href="https://codespaces.new/zuhalsicim/sql-rewrite-scorecard"><img src="https://img.shields.io/badge/Open_in-GitHub_Codespaces-black?logo=github" alt="Open in GitHub Codespaces"></a>
 </p>
 
 <p align="center">
@@ -32,12 +34,12 @@ in a `WHERE`.
   </a>
 </p>
 
-- **Try it in your browser:** [paste a schema and your queries](https://zuhalsicimkaradavut.com/sql-rewrite-scorecard/), nothing to install and nothing sent anywhere
+- **Try it in your browser:** [paste a schema and your queries](https://zuhalsicimkaradavut.com/sql-rewrite-scorecard/), nothing to install and nothing sent anywhere · **HF Space:** [SQL Rewrite Scorecard Live](https://huggingface.co/spaces/ZuhalSicim/sql-rewrite-scorecard-live)
 - **Interactive SQL 3VL Lab:** [https://zuhalsicimkaradavut.com/sql-null/](https://zuhalsicimkaradavut.com/sql-null/) · **10-rule table:** [SCORECARD.md](https://github.com/zuhalsicim/sql-rewrite-scorecard/blob/main/SCORECARD.md) · **Engine & optimizer audit:** [OPTIMIZER_AUDIT.md](https://github.com/zuhalsicim/sql-rewrite-scorecard/blob/main/OPTIMIZER_AUDIT.md)
 - **Install Python package:** `pip install sql-rewrite-scorecard`
-- **GitHub Marketplace Action (`rule01`–`rule15`):** `uses: zuhalsicim/sql-rewrite-scorecard@v1`
+- **GitHub Marketplace Action (`rule01` to `rule16`):** `uses: zuhalsicim/sql-rewrite-scorecard@v1`
 - **Zenodo Archive:** [https://doi.org/10.5281/zenodo.24952531](https://doi.org/10.5281/zenodo.24952531)
-- **Docs & Community:** [Wiki](https://github.com/zuhalsicim/sql-rewrite-scorecard/wiki) · [Discussions](https://github.com/zuhalsicim/sql-rewrite-scorecard/discussions)
+- **Docs & Community:** [Wiki](https://github.com/zuhalsicim/sql-rewrite-scorecard/wiki) · [Discussions](https://github.com/zuhalsicim/sql-rewrite-scorecard/discussions) · Optional: starring the repo helps reach 10 stars to unlock automatic CodeRabbit reviews on contributor PRs.
 
 ## Production Engine & Optimizer Bugs Caught
 
@@ -295,3 +297,15 @@ If this caught a bug in your queries or you want to help unlock automatic CodeRa
 Citation metadata is in [CITATION.cff](https://github.com/zuhalsicim/sql-rewrite-scorecard/blob/main/CITATION.cff) (DOI: [10.5281/zenodo.24952531](https://doi.org/10.5281/zenodo.24952531)).
 Author: Zuhal Karadavut ([zuhalsicimkaradavut.com](https://zuhalsicimkaradavut.com), ORCID [0009-0008-0228-3282](https://orcid.org/0009-0008-0228-3282)).
 Licensed under the [Apache License, Version 2.0](https://github.com/zuhalsicim/sql-rewrite-scorecard/blob/main/LICENSE); see [NOTICE](https://github.com/zuhalsicim/sql-rewrite-scorecard/blob/main/NOTICE).
+
+## Multi-Architecture Bare-Metal Verification
+
+Verified on 2026-12-29 across five bare-metal GCC Compile Farm architectures (including big-endian IBM s390x and RISC-V RVV 1.0) using pure Python stdlib (`PYTHONPATH=src python3 -m unittest discover -s tests -p "test_*.py"`):
+
+| Host | Architecture | Endianness | OS / Python | Result |
+| :--- | :--- | :--- | :--- | :--- |
+| `cfarm191` | `s390x` (IBM Z) | Big-endian | Debian 13.8 / Python 3.13.5 | 207 tests OK (4 skipped, 4.4s) |
+| `cfarm95` | `riscv64` (Spacemit X60, RVV 1.0) | Little-endian | Debian 13.8 / Python 3.13.5 | 207 tests OK (4 skipped, 22.0s) |
+| `cfarm29` | `ppc64le` (POWER9) | Little-endian | Debian 13.8 / Python 3.13.5 | 207 tests OK (4 skipped, 5.4s) |
+| `cfarm103` | `aarch64` (Apple M1) | Little-endian | Asahi Debian / Python 3.14.10 | 207 tests OK (4 skipped, 4.3s) |
+| `cfarm107` | `aarch64` (NVIDIA GB10 Spark) | Little-endian | Ubuntu 24.04 / Python 3.12.3 | 207 tests OK (4 skipped, 3.9s) |

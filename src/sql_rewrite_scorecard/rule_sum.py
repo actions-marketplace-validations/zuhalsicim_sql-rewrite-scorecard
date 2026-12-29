@@ -1,11 +1,12 @@
 # Copyright 2026 Zuhal Karadavut
 # SPDX-License-Identifier: Apache-2.0
 
-"""Rule 14: SUM(a + b) equivalence to SUM(a) + SUM(b)."""
+"""Rule 14: SUM(a + b) / SUM(a - b) equivalence to SUM(a) +/- SUM(b)."""
 
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterator
 
 from sql_rewrite_scorecard.ast_visitors import parse_bare_column_ref
 from sql_rewrite_scorecard.models import JoinNode, QueryFinding, Token
@@ -13,10 +14,12 @@ from sql_rewrite_scorecard.nullability import (
     inspect_column_nullability,
     is_nonnull_literal,
     is_shadowed_bool_column,
+    resolve_binding_scope,
 )
 from sql_rewrite_scorecard.tokens import (
     find_matching_paren,
     format_tokens,
+    is_function_call,
     is_punct,
     is_subquery_tokens,
     is_word,
@@ -24,30 +27,64 @@ from sql_rewrite_scorecard.tokens import (
 )
 
 
-def _is_binary_plus(tokens: list[Token], idx: int) -> bool:
-    """Tell a + b apart from a leading sign (+a) and an exponent (1e+3)."""
-    if tokens[idx] != ("OTHER", "+") or idx == 0 or tokens[idx - 1][0] == "OTHER":
+def _is_binary_add_op(tokens: list[Token], idx: int) -> bool:
+    """Tell binary + / - apart from leading signs (+a, -a) and exponents (1e+3, 1e-3)."""
+    if idx == 0 or tokens[idx][0] != "OTHER" or tokens[idx][1] not in ("+", "-"):
+        return False
+    if tokens[idx - 1][0] in ("OTHER", "OP") or tokens[idx - 1] == ("PUNCT", ","):
         return False
     return not (is_word(tokens, idx - 1, "E") and idx > 1 and tokens[idx - 2][0] == "NUM")
 
 
-def _addends(tokens: list[Token]) -> list[list[Token]]:
-    """Split an expression on the additions outside parentheses and CASE ... END."""
+def _addends(tokens: list[Token], sign: int = 1) -> list[tuple[int, list[Token]]]:
+    """Split an expression on top-level + / -, preserving sign across parentheses."""
     expr = unwrap_parens(tokens)
-    parts: list[list[Token]] = []
-    depth = start = 0
+    if is_subquery_tokens(expr):
+        return [(sign, tokens)]
+    parts: list[tuple[int, list[Token]]] = []
+    depth = case_depth = start = 0
+    current_sign = sign
     for idx in range(len(expr)):
-        if is_punct(expr, idx, "(") or is_word(expr, idx, "CASE"):
+        if is_punct(expr, idx, "("):
             depth += 1
-        elif is_punct(expr, idx, ")") or is_word(expr, idx, "END"):
+        elif is_punct(expr, idx, ")"):
             depth -= 1
-        elif depth == 0 and _is_binary_plus(expr, idx):
-            parts.append(expr[start:idx])
-            start = idx + 1
+        elif depth == 0:
+            if is_word(expr, idx, "CASE"):
+                case_depth += 1
+            elif is_word(expr, idx, "END"):
+                case_depth = max(0, case_depth - 1)
+            elif case_depth == 0 and _is_binary_add_op(expr, idx):
+                parts.append((current_sign, expr[start:idx]))
+                current_sign = sign if expr[idx][1] == "+" else -sign
+                start = idx + 1
     if not parts:
-        return [expr]
-    parts.append(expr[start:])
-    return [term for part in parts for term in _addends(part)]
+        if (
+            len(expr) > 2
+            and expr[0] == ("OTHER", "-")
+            and is_punct(expr, 1, "(")
+            and find_matching_paren(expr, 1) == len(expr) - 1
+        ):
+            inner = _addends(expr[1:], -sign)
+            if len(inner) > 1:
+                return inner
+        return [(sign, expr)]
+    parts.append((current_sign, expr[start:]))
+    return [term for part_sign, part in parts for term in _addends(part, part_sign)]
+
+
+def _format_signed_terms(signs: list[int], labels: list[str]) -> tuple[str, str]:
+    """Format the combined expression and split SUM(...) rewrite with preserved signs."""
+    expr_parts: list[str] = []
+    split_parts: list[str] = []
+    for idx, (term_sign, label) in enumerate(zip(signs, labels)):
+        if idx == 0:
+            prefix = "-" if term_sign < 0 else ""
+        else:
+            prefix = " + " if term_sign > 0 else " - "
+        expr_parts.append(f"{prefix}{label}")
+        split_parts.append(f"{prefix}SUM({label})")
+    return "".join(expr_parts), "".join(split_parts)
 
 
 def _judge(
@@ -74,6 +111,8 @@ def _judge(
             why = None
             if info.error is not None:
                 why = info.error.removeprefix("Blocked: ").rstrip(".")
+            elif resolve_binding_scope(ref, node) is not node:
+                why = f"{label} binds to an enclosing query (splitting moves its aggregate to an outer query)"
             elif not info.is_not_null:
                 why = f"{label} is nullable"
             elif info.is_null_extended:
@@ -83,24 +122,19 @@ def _judge(
     return labels, problem
 
 
-def _iter_sum_arg_slices(branch_tokens: list[Token]) -> list[list[Token]]:
-    """Return argument token slices for top-level SUM(...) calls outside subqueries."""
-    slices: list[list[Token]] = []
+def _iter_sum_arg_slices(branch_tokens: list[Token]) -> Iterator[list[Token]]:
+    """Visit all SUM calls in this scope, including those nested in window aggregates."""
     pos = 0
-    limit = len(branch_tokens)
-    while pos < limit:
+    while pos < len(branch_tokens):
         if is_punct(branch_tokens, pos, "("):
             close = find_matching_paren(branch_tokens, pos)
-            if is_subquery_tokens(branch_tokens[pos + 1 : close]):
+            inner = branch_tokens[pos + 1 : close]
+            if is_subquery_tokens(inner):
                 pos = close + 1
                 continue
-        if is_word(branch_tokens, pos, "SUM") and is_punct(branch_tokens, pos + 1, "("):
-            close = find_matching_paren(branch_tokens, pos + 1)
-            slices.append(branch_tokens[pos + 2 : close])
-            pos = close + 1
-            continue
+            if is_function_call(branch_tokens, pos - 1, "SUM"):
+                yield inner
         pos += 1
-    return slices
 
 
 def check_rule14_sum_of_addition(
@@ -115,19 +149,20 @@ def check_rule14_sum_of_addition(
     line: int,
     stmt_sql: str,
 ) -> list[QueryFinding]:
-    """Check Rule 14: SUM(a + b) equivalence to SUM(a) + SUM(b)."""
+    """Check Rule 14: SUM(a + b) / SUM(a - b) equivalence to SUM(a) +/- SUM(b)."""
     findings: list[QueryFinding] = []
     for arg_tokens in _iter_sum_arg_slices(branch_tokens):
         if is_word(arg_tokens, 0, "DISTINCT"):
             continue
         if is_word(arg_tokens, 0, "ALL"):
             arg_tokens = arg_tokens[1:]
-        terms = _addends(arg_tokens)
+        signed_terms = _addends(arg_tokens)
+        signs = [term_sign for term_sign, _ in signed_terms]
+        terms = [term for _, term in signed_terms]
         if len(terms) < 2 or all(is_nonnull_literal(term, node, tables, columns) for term in terms):
             continue
         labels, problem = _judge(conn, terms, node, tables, columns)
-        expr = " + ".join(labels)
-        split = " + ".join(f"SUM({label})" for label in labels)
+        expr, split = _format_signed_terms(signs, labels)
         if problem is None:
             reason = f"Allowed: every term of SUM({expr}) is NOT NULL; it equals {split}."
         else:

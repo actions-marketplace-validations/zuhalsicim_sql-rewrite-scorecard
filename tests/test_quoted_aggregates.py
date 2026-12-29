@@ -50,6 +50,19 @@ class TestQuotedAggregates(unittest.TestCase):
                     found = scan_sql_text(self.conn, query, rules="rule12")
                     self.assertEqual([item.allowed for item in found], [] if allowed is None else [allowed])
 
+    def test_rule14_quoted_sum(self) -> None:
+        for name in ('"sum"', '"SUM"', '[sum]', '`sum`'):
+            for arg, allowed, rows in (
+                ("amount + id", False, [(754,)]),
+                ("id + id", True, [(12,)]),
+                ("DISTINCT amount + id", None, [(754,)]),
+            ):
+                query = f"SELECT {name}({arg}) FROM payments"
+                with self.subTest(query=query):
+                    self.assertEqual(fetch_rows(self.conn, query), rows)
+                    found = scan_sql_text(self.conn, query, rules="rule14")
+                    self.assertEqual([item.allowed for item in found], [] if allowed is None else [allowed])
+
     def test_rule01_quoted_count_star_subquery(self) -> None:
         for name in ('"count"', '"COUNT"', '[count]', '`count`'):
             for column, allowed in (("id", True), ("amount", False)):

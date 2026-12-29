@@ -210,6 +210,14 @@ def binding_scope(ref: ColumnRef, scopes: tuple[JoinNode, ...]) -> JoinNode:
     return scopes[0]
 
 
+def resolve_binding_scope(ref: ColumnRef, node: JoinNode) -> JoinNode:
+    """Return the JoinNode in the enclosing scope chain that binds ref."""
+    scopes = [node]
+    while scopes[-1].enclosing is not None:
+        scopes.append(scopes[-1].enclosing)
+    return binding_scope(ref, tuple(scopes))
+
+
 def unverified_projection(ref: ColumnRef, node: JoinNode, tables: dict[str, str]) -> str | None:
     """Return why the column may come out of a CTE or derived table, or None if it is a base table's."""
     qual, col = ref

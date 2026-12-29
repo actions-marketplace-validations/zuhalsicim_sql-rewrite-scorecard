@@ -22,9 +22,13 @@ inputs:
     required: false
     default: ""
   rules:
-    description: "Comma-separated rules to enforce (all, rule01, rule02, rule04, rule05, rule07, rule09, rule10, rule12, rule13, rule14, rule15)."
+    description: "Comma-separated rules to enforce (all, rule01, rule02, rule04, rule05, rule07, rule09, rule10, rule12, rule13, rule14, rule15, rule16)."
     required: false
     default: "all"
+  sarif-file:
+    description: "Optional file path to write SARIF 2.1.0 results for GitHub Code Scanning (upload-sarif)."
+    required: false
+    default: ""
   fail-on-blocked:
     description: "Exit non-zero when any SQL rewrite check is blocked."
     required: false
@@ -46,6 +50,9 @@ outputs:
   summary:
     description: "Single-line summary of allowed and blocked SQL rewrite checks."
     value: ${{ steps.gate.outputs.summary }}
+  sarif_file:
+    description: "Path to the generated SARIF 2.1.0 report when sarif-file is set."
+    value: ${{ steps.gate.outputs.sarif_file }}
 
 runs:
   using: "composite"
@@ -59,22 +66,33 @@ runs:
         SQL_GATE_SQL_FILE: ${{ inputs.sql-file }}
         SQL_GATE_QUERY: ${{ inputs.query }}
         SQL_GATE_RULES: ${{ inputs.rules }}
+        SQL_GATE_SARIF_FILE: ${{ inputs.sarif-file }}
         SQL_GATE_FAIL_ON_BLOCKED: ${{ inputs.fail-on-blocked }}
       run: |
         set -euo pipefail
-        args=(
+        base_args=(
           --schema "$SQL_GATE_SCHEMA_FILE"
           --dialect "$SQL_GATE_DIALECT"
           --rules "$SQL_GATE_RULES"
+        )
+        if [[ -n "$SQL_GATE_SQL_FILE" ]]; then
+          base_args+=(--sql-file "$SQL_GATE_SQL_FILE")
+        fi
+        if [[ -n "$SQL_GATE_QUERY" ]]; then
+          base_args+=(--query "$SQL_GATE_QUERY")
+        fi
+        if [[ -n "$SQL_GATE_SARIF_FILE" ]]; then
+          mkdir -p "$(dirname "$SQL_GATE_SARIF_FILE")"
+          python3 "$GITHUB_ACTION_PATH/schema_gate.py" "${base_args[@]}" --format sarif --warn-only > "$SQL_GATE_SARIF_FILE"
+          if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+            printf 'sarif_file=%s\n' "$SQL_GATE_SARIF_FILE" >> "$GITHUB_OUTPUT"
+          fi
+        fi
+        args=(
+          "${base_args[@]}"
           --github-output
           --github-step-summary
         )
-        if [[ -n "$SQL_GATE_SQL_FILE" ]]; then
-          args+=(--sql-file "$SQL_GATE_SQL_FILE")
-        fi
-        if [[ -n "$SQL_GATE_QUERY" ]]; then
-          args+=(--query "$SQL_GATE_QUERY")
-        fi
         if [[ "$SQL_GATE_FAIL_ON_BLOCKED" == "false" ]]; then
           args+=(--warn-only)
         elif [[ "$SQL_GATE_FAIL_ON_BLOCKED" != "true" ]]; then

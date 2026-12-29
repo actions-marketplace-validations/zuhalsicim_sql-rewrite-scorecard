@@ -1,0 +1,71 @@
+name: Container image
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  container:
+    name: Build, verify, and publish OCI image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build and smoke-test OCI image
+        shell: bash
+        run: |
+          set -euo pipefail
+          PKG_VERSION="$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")"
+          echo "PKG_VERSION=${PKG_VERSION}" >> "$GITHUB_ENV"
+          IMAGE_GHCR="ghcr.io/zuhalsicim/sql-rewrite-scorecard"
+          echo "IMAGE_GHCR=${IMAGE_GHCR}" >> "$GITHUB_ENV"
+
+          docker buildx build \
+            --load \
+            --provenance=false \
+            --sbom=false \
+            --label "org.opencontainers.image.version=${PKG_VERSION}" \
+            -t "${IMAGE_GHCR}:latest" \
+            -t "${IMAGE_GHCR}:${PKG_VERSION}" \
+            .
+
+          docker run --rm "${IMAGE_GHCR}:latest" --help >/dev/null
+          mkdir -p /tmp/sql-gate-smoke
+          printf 'CREATE TABLE c (id INT NOT NULL);\nCREATE TABLE o (cid INT);\n' > /tmp/sql-gate-smoke/schema.sql
+          docker run --rm -v /tmp/sql-gate-smoke:/workspace:ro "${IMAGE_GHCR}:latest" \
+            --schema /workspace/schema.sql \
+            --query "SELECT id FROM c WHERE id NOT IN (SELECT cid FROM o)" \
+            --warn-only \
+            --format sarif \
+            | python3 -c "import json, sys; d = json.load(sys.stdin); assert d['version'] == '2.1.0' and len(d['runs'][0]['results']) == 1, d"
+
+      - name: Push image to GHCR and optional Docker Hub
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DH_USER: ${{ vars.DOCKERHUB_USERNAME }}
+          DH_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s' "${GHCR_TOKEN}" | docker login ghcr.io -u "${GHCR_USER}" --password-stdin
+          docker push "${IMAGE_GHCR}:latest"
+          docker push "${IMAGE_GHCR}:${PKG_VERSION}"
+
+          if [[ -n "${DH_USER}" && -n "${DH_TOKEN}" ]]; then
+            printf '%s' "${DH_TOKEN}" | docker login -u "${DH_USER}" --password-stdin
+            docker tag "${IMAGE_GHCR}:latest" "${DH_USER}/sql-rewrite-scorecard:latest"
+            docker tag "${IMAGE_GHCR}:${PKG_VERSION}" "${DH_USER}/sql-rewrite-scorecard:${PKG_VERSION}"
+            docker push "${DH_USER}/sql-rewrite-scorecard:latest"
+            docker push "${DH_USER}/sql-rewrite-scorecard:${PKG_VERSION}"
+          fi

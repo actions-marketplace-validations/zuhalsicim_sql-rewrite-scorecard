@@ -19,7 +19,7 @@ TOKEN_RE = re.compile(
     | (?P<BQUOTE>`(?:[^`]|``)*`)
     | (?P<BRACKET>\[[^\]]*\])
     | (?P<NUM>[0-9]+(?:\.[0-9]+)?)
-    | (?P<OP><>|!=|<=|>=|=|<|>)
+    | (?P<OP>==|<>|!=|<=|>=|=|<|>)
     | (?P<WORD>[^\W\d][\w$]*)
     | (?P<PUNCT>[(),;.])
     | (?P<OTHER>.)
@@ -86,7 +86,10 @@ def tokenize_sql(sql: str) -> list[Token]:
         if kind in ("WS", "LCOMMENT", "BCOMMENT") or kind is None:
             continue
         text = match.group()
-        if kind == "DQUOTE":
+        if kind == "OP" and text == "==":
+            # SQLite accepts both spellings of equality.
+            tokens.append(("OP", "="))
+        elif kind == "DQUOTE":
             tokens.append(("IDENT", text[1:-1].replace('""', '"')))
         elif kind == "BQUOTE":
             tokens.append(("IDENT", text[1:-1].replace("``", "`")))

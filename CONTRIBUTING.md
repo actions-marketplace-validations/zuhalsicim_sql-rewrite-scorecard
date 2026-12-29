@@ -64,6 +64,6 @@ AI tools are welcome. Say so in the pull request, and only send code that you ha
 - Every `.py`, `.lean` and `.sql` file starts with the two-line Apache-2.0 header. Python files stay under 450 lines.
 - Line endings are LF.
 
-CodeRabbit skips automatic PR reviews while the repository is under 10 stars. Starring the repository helps unlock automatic reviews for upcoming pull requests.
+CodeRabbit skips automatic PR reviews while the repository is under 10 stars. Starring the repository (completely optional, never required) helps unlock automatic reviews for upcoming pull requests.
 
 Everyone here follows the [Code of Conduct](CODE_OF_CONDUCT.md).

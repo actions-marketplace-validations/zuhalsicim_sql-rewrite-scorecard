@@ -6,8 +6,12 @@
 import json
 import tempfile
 import unittest
+from importlib.metadata import PackageNotFoundError
 from pathlib import Path
+from unittest import mock
 
+from sql_rewrite_scorecard.models import SUPPORTED_RULES
+from sql_rewrite_scorecard.sarif import SARIF_SCHEMA, TOOL_INFO_URI, _tool_version
 from tests._helpers import run_cli
 
 
@@ -26,9 +30,16 @@ class TestSarif(unittest.TestCase):
         code, out, err = run_cli([*self.args, "--sql-file", str(path), "--format", "sarif"])
         self.assertEqual((code, err), (1, ""))
         log = json.loads(out)
+        self.assertEqual(log["$schema"], SARIF_SCHEMA)
         self.assertEqual(log["version"], "2.1.0")
         (run,) = log["runs"]
-        self.assertEqual(run["tool"]["driver"]["name"], "sql-rewrite-gate")
+        driver = run["tool"]["driver"]
+        self.assertEqual(driver["name"], "sql-rewrite-gate")
+        self.assertEqual(driver["informationUri"], TOOL_INFO_URI)
+        self.assertTrue(driver["version"])
+        rules_by_id = {rule["id"]: rule for rule in driver["rules"]}
+        self.assertEqual(set(rules_by_id), set(SUPPORTED_RULES))
+        self.assertTrue(rules_by_id["rule02"]["shortDescription"]["text"])
         (result,) = run["results"]
         self.assertEqual(result["ruleId"], "rule02")
         self.assertIn("COUNT", result["message"]["text"])
@@ -47,6 +58,10 @@ class TestSarif(unittest.TestCase):
         code, out, _ = run_cli([*self.args, "--query", "SELECT COUNT(y) FROM t", "--format", "sarif"])
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out)["runs"][0]["results"], [])
+
+    def test_version_fallback_when_not_installed(self) -> None:
+        with mock.patch("sql_rewrite_scorecard.sarif.version", side_effect=PackageNotFoundError):
+            self.assertEqual(_tool_version(), "0.0.0")
 
     def test_legacy_formats(self) -> None:
         args = self.args + self.blocked

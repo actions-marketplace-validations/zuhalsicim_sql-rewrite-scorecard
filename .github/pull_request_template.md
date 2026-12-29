@@ -10,4 +10,4 @@ A small example (schema, query, and what the gate said before) helps most.
 
 CI runs all of this again. If something fails and you do not see why, open the pull request anyway and ask.
 
-CodeRabbit skips automatic reviews while the repository is under 10 stars. If you want automatic reviews on upcoming PRs, starring the repository helps unlock them.
+CodeRabbit skips automatic reviews while the repository is under 10 stars. Starring the repository (optional, never required) helps unlock automatic reviews on upcoming PRs.

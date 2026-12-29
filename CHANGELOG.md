@@ -4,6 +4,23 @@ All notable changes to `sql-rewrite-scorecard` are documented in this file.
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-29
+
+### Added
+- `action.yml`: documented `rule16` in `inputs.rules` and added optional `sarif-file` input and `sarif_file` output for GitHub Code Scanning (`upload-sarif`).
+- Rule 1 recognizes `COALESCE` subquery projections with a non-NULL constant fallback (#37, #118).
+- Codecov coverage reporting in CI (`931caff`).
+
+### Fixed
+- Stop `JOIN ... ON` clause extraction cleanly at the next `JOIN` boundary (#122).
+- Pass enclosing scope into subquery rules and keep outer `COUNT` blocked when nullable (#123).
+- Recognize quoted `SUM` calls in Rule 14 addition checks (#124).
+
+## [1.8.0] - 2026-12-28
+
+### Added
+- SARIF 2.1.0 output (`--format sarif`), `JOIN ... ON` predicate checks, quoted aggregate recognition, Rule 15 (`IS [NOT] DISTINCT FROM`) and Rule 16 (`= NULL` / `<> NULL`, skipping `UPDATE ... SET`), and Lean 4 `COUNT(*) = 0` proofs.
+
 ## [1.7.0] - 2026-12-27
 
 ### Added

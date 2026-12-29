@@ -10,12 +10,12 @@ import sqlite3
 from sql_rewrite_scorecard.ast_visitors import extract_lhs_column_ref, parse_bare_column_ref
 from sql_rewrite_scorecard.models import JoinNode, QueryFinding, Token
 from sql_rewrite_scorecard.nullability import (
-    binding_scope,
     classify_operand,
     find_null_extended_ref,
     inspect_column_nullability,
     is_nonnull_literal,
     is_shadowed_bool_column,
+    resolve_binding_scope,
     resolve_column_ref,
 )
 from sql_rewrite_scorecard.rule01_not_in import (
@@ -153,16 +153,19 @@ def check_rule02_count(
                 )
                 continue
             info = inspect_column_nullability(conn, col_ref, node, tables, columns)
-            scopes = [node]
-            while scopes[-1].enclosing is not None:
-                scopes.append(scopes[-1].enclosing)
-            bound_scope = binding_scope(col_ref, tuple(scopes))
+            bound_scope = resolve_binding_scope(col_ref, node)
             resolved_col = resolve_column_ref(col_ref, bound_scope, tables, columns)
             filtered_not_null = not isinstance(resolved_col, str) and is_ref_filtered_not_null(
                 filtered_refs, resolved_col[1], resolved_col[0], resolved_col[2], len(bound_scope.sources)
             )
             if info.error is not None:
                 allowed, theorem, reason = False, "rule02_unsound_nullable", info.error
+            elif bound_scope is not node:
+                allowed, theorem = False, "rule02_unsound_nullable"
+                reason = (
+                    f"Blocked: {info.label} binds to an enclosing query; "
+                    f"COUNT({info.label}) aggregates the outer query while COUNT(*) aggregates the inner query."
+                )
             elif filtered_not_null:
                 allowed, theorem = True, "rule02_sound_not_null"
                 reason = (
@@ -189,16 +192,8 @@ def check_rule02_count(
                 )
             findings.append(
                 QueryFinding(
-                    source=source,
-                    statement_index=stmt_index,
-                    line=line,
-                    outer_column=info.label,
-                    inner_column="",
-                    allowed=allowed,
-                    reason=reason,
-                    query=stmt_sql,
-                    rule="rule02",
-                    lean_theorem=theorem,
+                    source, stmt_index, line, info.label, "", allowed, reason, stmt_sql,
+                    rule="rule02", lean_theorem=theorem,
                 )
             )
             continue
@@ -418,7 +413,11 @@ def check_rule12_avg(
             if is_word(arg_tokens, 0, "ALL"):
                 arg_tokens = arg_tokens[1:]
             unwrapped_arg = unwrap_parens(arg_tokens)
-            if not unwrapped_arg or is_nonnull_literal(unwrapped_arg, node, tables, columns):
+            if (
+                not unwrapped_arg
+                or is_nonnull_literal(unwrapped_arg, node, tables, columns)
+                or _has_nonnull_fallback_arg(unwrapped_arg, node, tables, columns)
+            ):
                 continue
             if is_null_literal(unwrapped_arg):
                 findings.append(
@@ -463,6 +462,12 @@ def check_rule12_avg(
             info = inspect_column_nullability(conn, col_ref, node, tables, columns)
             if info.error is not None:
                 allowed, theorem, reason = False, "rule12_unsound_nullable", info.error
+            elif resolve_binding_scope(col_ref, node) is not node:
+                allowed, theorem = False, "rule12_unsound_nullable"
+                reason = (
+                    f"Blocked: {info.label} binds to an enclosing query; "
+                    f"AVG({info.label}) aggregates the outer query while COUNT(*) aggregates the inner query."
+                )
             elif not info.is_not_null:
                 allowed, theorem = False, "rule12_unsound_nullable"
                 reason = (
@@ -483,16 +488,8 @@ def check_rule12_avg(
                 )
             findings.append(
                 QueryFinding(
-                    source=source,
-                    statement_index=stmt_index,
-                    line=line,
-                    outer_column=info.label,
-                    inner_column="",
-                    allowed=allowed,
-                    reason=reason,
-                    query=stmt_sql,
-                    rule="rule12",
-                    lean_theorem=theorem,
+                    source, stmt_index, line, info.label, "", allowed, reason, stmt_sql,
+                    rule="rule12", lean_theorem=theorem,
                 )
             )
             continue

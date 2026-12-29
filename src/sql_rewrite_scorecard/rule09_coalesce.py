@@ -16,10 +16,10 @@ from sql_rewrite_scorecard.nullability import (
 from sql_rewrite_scorecard.tokens import (
     find_matching_paren,
     format_tokens,
+    is_function_call,
     is_null_literal,
     is_punct,
     is_subquery_tokens,
-    is_word,
     split_top_level_commas,
     unwrap_parens,
 )
@@ -157,7 +157,7 @@ def check_rule09_coalesce_add(
             if is_subquery_tokens(branch_tokens[pos + 1 : close_pos]):
                 pos = close_pos + 1
                 continue
-        if not (pos + 1 < total and is_word(branch_tokens, pos, "COALESCE") and is_punct(branch_tokens, pos + 1, "(")):
+        if not is_function_call(branch_tokens, pos, "COALESCE"):
             pos += 1
             continue
         idx, end = pos, total
